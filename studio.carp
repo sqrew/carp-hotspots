@@ -188,13 +188,13 @@
           let d_c3 = sdBox(p, vec3<f32>(b_c, b_c, 1.0));
           let d_core = min(d_c1, min(d_c2, d_c3));
 
-          let w_vis = 0.030;
+          let w_vis = 0.026;
           let d_px = sdBox(p, vec3<f32>(w_vis, r_max, r_max));
           let d_py = sdBox(p, vec3<f32>(r_max, w_vis, r_max));
           let d_pz = sdBox(p, vec3<f32>(r_max, r_max, w_vis));
-          var d_fins = d_pz;
+          var d_fins = d_py;
           if (k_fins == 2) {
-              d_fins = min(d_px, d_py);
+              d_fins = min(d_px, d_pz);
           } else if (k_fins >= 3) {
               d_fins = min(d_px, min(d_py, d_pz));
           }
@@ -212,15 +212,15 @@
       var mat_obj = 1.0;
 
       if (u.cam_pos.w > 0.5) {
-          // Carve open front-top-right octant (x > 0.015, y > 0.015, z > 0.015)
-          let d_cut = -min(p.x - 0.015, min(p.y - 0.015, p.z - 0.015));
+          // CSG subtract front-top-right octant [0.045, 20.045]^3 to expose 7/8ths 3D body + interior (0,0,0)!
+          let d_cut = -sdBox(p - vec3<f32>(10.045, 10.045, 10.045), vec3<f32>(10.0, 10.0, 10.0));
           if (d_cut > d_body) {
               d_obj = d_cut;
               mat_obj = 2.0;
           }
       }
 
-      let d_floor = p.y + 2.45;
+      let d_floor = p.y + 2.55;
       if (d_floor < d_obj) {
           return vec2<f32>(d_floor, 3.0);
       }
@@ -280,18 +280,19 @@
           // Mode 3: Full-3D Orthogonal Polyhedron Eigenmode (K=1,2 boundary overheat vs K*=3 interior hot-spot!)
           let k_fins = i32(round(u.spec0.x));
           let r_box = max(abs(p.x), max(abs(p.y), abs(p.z)));
-          let plate_cool = smoothstep(0.85, r_max, r_box);
+          let plate_cool = smoothstep(0.88, r_max, r_box);
           if (k_fins == 1) {
-              // K=1: Single z=0 plate -> top & bottom cube faces (|z|->1) overheat past u(0)!
-              let core_mode = 0.86 * cos(0.75 * p.x) * cos(0.75 * p.y) + 0.22 * p.z * p.z;
-              return mix(core_mode, -0.88, plate_cool * step(abs(p.z), 0.08));
+              // K=1: Single horizontal y=0 equatorial plate -> North/South faces (|y|->1) overheat past u(0)!
+              let core_mode = 0.72 * cos(0.55 * p.x) * cos(0.55 * p.z) + 0.34 * p.y * p.y;
+              return mix(core_mode, -0.88, plate_cool * step(abs(p.y), 0.09));
           } else if (k_fins == 2) {
-              // K=2: Crossed x=0 U y=0 plates -> 4 equatorial corners (|x|->1, |y|->1) overheat!
-              let core_mode = 0.92 * cos(0.55 * p.z) + 0.14 * (p.x * p.x * p.y * p.y);
-              return mix(core_mode, -0.85, plate_cool);
+              // K=2: Crossed vertical x=0 U z=0 plates -> 4 equatorial corners (|x|->1, |z|->1) overheat!
+              let core_mode = 0.76 * cos(0.55 * p.y) + 0.32 * (p.x * p.x * p.z * p.z);
+              let in_plate = max(step(abs(p.x), 0.09), step(abs(p.z), 0.09));
+              return mix(core_mode, -0.86, plate_cool * in_plate);
           } else {
               // K*=3: 4-Box (54-face) & 6-Box Swiss-Cross -> global maximum strictly at (0,0,0)!
-              let core_mode = cos(0.44 * p.x) * cos(0.44 * p.y) * cos(0.44 * p.z);
+              let core_mode = cos(0.52 * p.x) * cos(0.52 * p.y) * cos(0.52 * p.z);
               return mix(core_mode, -0.86, plate_cool);
           }
       }
@@ -608,14 +609,21 @@
           slv   (StudioState.cur-solve st)
           p3d   (StudioState.poly-solve st)
           valid (if (= md 3) @(HotSpotPoly3D.valid-hs p3d) @(HotSpotSolve.valid-hs slv))
-          src-u (if @(HotSpotSolve.valid-hs slv) (HotSpotSolve.u-rad slv) (HotSpotSolve.u-dip slv))
-          src-m (HotSpotSolve.m-profile slv)
-          nu    (Array.length src-u)
-          max-a 0.000001]
+          is-rad @(HotSpotSolve.valid-hs slv)
+          src-u  (if is-rad (HotSpotSolve.u-rad slv) (HotSpotSolve.u-dip slv))
+          src-m  (HotSpotSolve.m-profile slv)
+          nu     (Array.length src-u)
+          max-p  0.000001
+          max-n  0.000001
+          max-a  0.000001]
       (do
         (for [i 0 nu]
-          (let [av (abs @(Array.unsafe-nth src-u i))]
-            (when (> av max-a) (set! max-a av))))
+          (let [sv @(Array.unsafe-nth src-u i)
+                av (abs sv)]
+            (do
+              (when (> sv max-p) (set! max-p sv))
+              (when (> (- 0.0 sv) max-n) (set! max-n (- 0.0 sv)))
+              (when (> av max-a) (set! max-a av)))))
 
         ;; meta0
         (Array.aset! &u-arr 0 (Double.to-float time))
@@ -659,9 +667,13 @@
         (Array.aset! &u-arr 19 (if @(StudioState.certified st) 1.0f 0.0f))
 
         ;; 16 resampled eigenfunction values in [-1, 1] (indices 20..35)
+        ;; Split-sign scaling for l=0 radial mode so u(0) == +1.0 (white-gold) while thin fin tips map to -1.0 (cryo-cyan)
         (for [k 0 16]
           (let [idx (Int.min (- nu 1) (/ (* k (- nu 1)) 15))
-                v   (/ @(Array.unsafe-nth src-u idx) max-a)]
+                sv  @(Array.unsafe-nth src-u idx)
+                v   (if is-rad
+                      (if (>= sv 0.0) (/ sv max-p) (/ sv max-n))
+                      (/ sv max-a))]
             (Array.aset! &u-arr (+ 20 k) (Double.to-float v))))
 
         ;; 12 resampled profile thickness values in [0, 1] (indices 36..47)
@@ -763,7 +775,7 @@
               (StudioState.set-poly-b! st 1.00)
               (recompute-poly3d! st)
               (reset-for-dim! st 3.0)
-              (Camera.set-pos! cam (Vector3.init 2.45 1.80 2.55))
+              (Camera.set-pos! cam (Vector3.init 3.55 2.45 3.65))
               (Camera.look-at-point! cam &orig))))
 
         ;; Continuous tau homotopy scrub (LEFT / RIGHT) or auto-oscillation across tau*(d)
@@ -907,7 +919,7 @@
                           -1)
                       (Result.Success ren)
                         (let [st    (StudioSim.new)
-                              cam   (Camera.new (Vector3.init 2.45 1.80 2.55) -135.0 -25.0 aspect)
+                              cam   (Camera.new (Vector3.init 3.55 2.45 3.65) -135.0 -25.0 aspect)
                               orig  (Vector3.init 0.0 0.0 0.0)
                               clock (Clock.new)
                               frame 0]
