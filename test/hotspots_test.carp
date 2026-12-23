@@ -1,0 +1,231 @@
+;; =============================================================================
+;; carp-hotspots / test/hotspots_test.carp
+;; Zero-Leak (`carp -x --log-memory`) Verification Suite for:
+;;   1. d-Dimensional Starlike <-> Convex Homotopy & Spectral Crossing tau*(d)
+;;   2. High-d Double-Sided |u(0)| / max |u_bnd| > 1 & sqrt(e) Saturation
+;;   3. Exact Reverse-Mode IFT Discrete Adjoint vs Central Finite Differences
+;;      + Pool-Adjacent-Violators (PAVA) Monotone Starlike Optimization
+;;   4. Outward-Rounded IEEE-754 (`<fenv.h>`) Interval LDL^T Proof Certifier
+;;   5. `carp-kanren` Relational Seeder, `bind-params!`, Plotkin `anti-unify!`,
+;;      & 2D Strictly Convex Log-Concave Brascamp-Lieb Barrier Probe
+;; =============================================================================
+
+(load "Test.carp")
+(use Test)
+(load "../carp-hotspots.carp")
+
+(use Double)
+
+(defn check-monotone-starlike? [mp theta-min]
+  (let [n  (Array.length mp)
+        ok true]
+    (do
+      (for [i 0 (- n 1)]
+        (let [a @(Array.unsafe-nth mp i)
+              b @(Array.unsafe-nth mp (+ i 1))]
+          (when (or (> (- b a) 0.000000000001) (< b (- theta-min 0.000000000001)))
+            (set! ok false))))
+      ok)))
+
+(defn main []
+  (let [state (Test.State.init 0 0)]
+    (do
+      ;; =======================================================================
+      ;; 1. Convex d-Ball vs Finned Starball Homotopy & Bifurcation Wall tau*(d)
+      ;; =======================================================================
+      (let [mp-ball (HotSpots.make-tapered-homotopy-profile 96 3.0 2.05 0.012 1.0)
+            s-ball  (HotSpots.solve 3.0 2.05 &mp-ball)
+            mp-star (HotSpots.make-tapered-homotopy-profile 96 3.0 2.05 0.012 0.0)
+            s-star  (HotSpots.solve 3.0 2.05 &mp-star)
+            tau-w   (HotSpots.find-convexity-wall 96 3.0 2.05 0.012)
+            mp-sub  (HotSpots.make-tapered-homotopy-profile 96 3.0 2.05 0.012 (* 0.90 tau-w))
+            mp-sup  (HotSpots.make-tapered-homotopy-profile 96 3.0 2.05 0.012 (* 1.10 tau-w))
+            s-sub   (HotSpots.solve 3.0 2.05 &mp-sub)
+            s-sup   (HotSpots.solve 3.0 2.05 &mp-sup)]
+        (do
+          (set! state (assert-true &state
+                        (< @(HotSpotSolve.mu-dip1 &s-ball) @(HotSpotSolve.mu-rad1 &s-ball))
+                        "Convex 3D ball (tau=1.0) has dipole mu_dip < radial mu_rad (boundary extremum)"))
+          (set! state (assert-false &state
+                        @(HotSpotSolve.valid-hs &s-ball)
+                        "Convex 3D ball (tau=1.0) rejects interior hot spot"))
+          (set! state (assert-true &state
+                        (< @(HotSpotSolve.mu-rad1 &s-star) @(HotSpotSolve.mu-dip1 &s-star))
+                        "3D Atar-Burdzy finned starball (tau=0.0) flips radial mu_rad < dipole mu_dip"))
+          (set! state (assert-true &state
+                        (and @(HotSpotSolve.valid-hs &s-star)
+                             (> @(HotSpotSolve.hs-pos &s-star) 1.15))
+                        "3D starball achieves genuine interior hot-spots ratio u(0)/max_bnd > 1.15"))
+          (set! state (assert-true &state
+                        (and (> tau-w 0.002) (< tau-w 0.50))
+                        "Convexity-crossing wall tau*(d=3) lies strictly inside (0, 0.5)"))
+          (set! state (assert-true &state
+                        (and @(HotSpotSolve.valid-hs &s-sub)
+                             (not @(HotSpotSolve.valid-hs &s-sup)))
+                        "Spectral crossing snaps valid-hs true -> false across tau*(d=3)"))))
+
+      ;; =======================================================================
+      ;; 2. Compact R_d Scaling (d=8) & High-d Double-Sided |u(0)|/max|u_bnd| > 1
+      ;;    (Unlocked when 1/d << theta_1 << 1 so fin mass > core mass 1/d!)
+      ;; =======================================================================
+      (let [mp8   (HotSpots.make-tapered-homotopy-profile 96 8.0  1.65 0.015 0.0)
+            s8    (HotSpots.solve 8.0 1.65 &mp8)
+            mp40c (HotSpots.make-tapered-homotopy-profile 96 40.0 1.28 0.008 0.0)
+            s40c  (HotSpots.solve 40.0 1.28 &mp40c)
+            mp60d (HotSpots.make-tapered-homotopy-profile 96 60.0 1.50 0.240 0.0)
+            s60d  (HotSpots.solve 60.0 1.50 &mp60d)]
+        (do
+          (set! state (assert-true &state
+                        (and @(HotSpotSolve.valid-hs &s8)
+                             (> @(HotSpotSolve.hs-pos &s8) 1.28))
+                        "d=8 tapered starball achieves interior Hot-Spot (> 1.28) below d=3 radius barrier R=1.76"))
+          (set! state (assert-true &state
+                        (and @(HotSpotSolve.valid-hs &s40c)
+                             (> @(HotSpotSolve.hs-pos &s40c) 1.45))
+                        "d=40 compact R=1.28 starball exceeds Hot-Spots ratio 1.45 approaching sqrt(e) = 1.6487"))
+          (set! state (assert-true &state
+                        (and @(HotSpotSolve.valid-hs &s60d)
+                             (> @(HotSpotSolve.hs-abs &s60d) 1.15))
+                        "d=60 starball (1/d << theta_1 << 1) unlocks DOUBLE-SIDED |u(0)|/max|u_bnd| > 1.15 for BOTH signs"))))
+
+      ;; =======================================================================
+      ;; 3. Exact Reverse-Mode IFT Discrete Adjoint vs Central Finite Differences
+      ;;    + Isotonic PAVA Monotone Starlike Optimization
+      ;; =======================================================================
+      (let [n-fd   48
+            d-fd   5.0
+            r-fd   1.80
+            mp0    (HotSpots.make-homotopy-profile n-fd r-fd 0.025 0.0)
+            ag     (HotSpots.adjoint-grad d-fd r-fd 24.0 0.35 6.0 &mp0)
+            gm     (Pair.b &ag)
+            eps    0.000001
+            max-er 0.0
+            probes [28 33 39 44]]
+        (do
+          (for [pi 0 (Array.length &probes)]
+            (let [k   @(Array.unsafe-nth &probes pi)
+                  mpp @&mp0
+                  mpm @&mp0]
+              (do
+                (Array.aset! &mpp k (+ @(Array.unsafe-nth &mp0 k) eps))
+                (Array.aset! &mpm k (- @(Array.unsafe-nth &mp0 k) eps))
+                (let [agp  (HotSpots.adjoint-grad d-fd r-fd 24.0 0.35 6.0 &mpp)
+                      agm  (HotSpots.adjoint-grad d-fd r-fd 24.0 0.35 6.0 &mpm)
+                      jp   @(Pair.a &agp)
+                      jm   @(Pair.a &agm)
+                      g-fd (/ (- jp jm) (* 2.0 eps))
+                      g-an @(Array.unsafe-nth gm k)
+                      denom (max 1.0 (abs g-fd))
+                      err  (/ (abs (- g-an g-fd)) denom)]
+                  (when (> err max-er)
+                    (set! max-er err))))))
+          (set! state (assert-true &state (< max-er 0.00002)
+                        "Reverse-mode IFT discrete adjoint matches central finite-difference gradient (< 2e-5)"))
+
+          ;; Verify IFT Adjoint + PAVA optimization improves Hot-Spots ratio & preserves monotonicity!
+          (let [mp-t5  (HotSpots.make-tapered-homotopy-profile n-fd d-fd r-fd 0.012 0.0)
+                s-base (HotSpots.solve d-fd r-fd &mp-t5)
+                s-opt  (HotSpots.optimize-profile n-fd d-fd r-fd 0.0001 25 0.04 0.35)]
+            (do
+              (set! state (assert-true &state
+                            (check-monotone-starlike? (HotSpotSolve.m-profile &s-opt) 0.00001)
+                            "PAVA projection maintains 100% monotone non-increasing starlike profile"))
+              (set! state (assert-true &state
+                            (and @(HotSpotSolve.valid-hs &s-opt)
+                                 (> @(HotSpotSolve.hs-pos &s-opt) @(HotSpotSolve.hs-pos &s-base)))
+                            "IFT discrete adjoint optimization strictly increases Hot-Spots ratio"))))))
+
+      ;; =======================================================================
+      ;; 4. Outward-Rounded IEEE-754 (`<fenv.h>`) Interval LDL^T Proof Certifier
+      ;; =======================================================================
+      (let [s3    (HotSpots.optimize-profile 96 3.0  2.05 0.001 20 0.03 0.25)
+            c3    (HotSpots.certify 3  2.05 (HotSpotSolve.m-profile &s3))
+            s8    (HotSpots.optimize-profile 96 8.0  1.65 0.0001 20 0.03 0.40)
+            c8    (HotSpots.certify 8  1.65 (HotSpotSolve.m-profile &s8))
+            s20   (HotSpots.optimize-profile 96 20.0 1.45 0.00001 20 0.03 0.60)
+            c20   (HotSpots.certify 20 1.45 (HotSpotSolve.m-profile &s20))
+            m-cvx (HotSpots.make-homotopy-profile 96 2.05 0.008 1.0)
+            c-cvx (HotSpots.certify 3  2.05 &m-cvx)
+            m-sup (HotSpots.make-homotopy-profile 96 2.05 0.008 0.45)
+            c-sup (HotSpots.certify 3  2.05 &m-sup)]
+        (do
+          (set! state (assert-true &state
+                        (and @(HotSpotCert.certified &c3)
+                             (> @(HotSpotCert.hs-cert-lo &c3) 1.12))
+                        "Outward-rounded IEEE-754 Interval LDL^T certifies d=3 interior Hot-Spot (> 1.12)"))
+          (set! state (assert-true &state
+                        (and @(HotSpotCert.certified &c8)
+                             (> @(HotSpotCert.hs-cert-lo &c8) 1.30))
+                        "Outward-rounded IEEE-754 Interval LDL^T certifies d=8 interior Hot-Spot (> 1.30)"))
+          (set! state (assert-true &state
+                        (and @(HotSpotCert.certified &c20)
+                             (> @(HotSpotCert.hs-cert-lo &c20) 1.35))
+                        "Outward-rounded IEEE-754 Interval LDL^T certifies d=20 interior Hot-Spot (> 1.35)"))
+          (set! state (assert-false &state @(HotSpotCert.certified &c-cvx)
+                        "Interval certifier soundly REJECTS 100% convex 3D ball"))
+          (set! state (assert-false &state @(HotSpotCert.certified &c-sup)
+                        "Interval certifier soundly REJECTS post-bifurcation tau > tau* profile"))))
+
+      ;; =======================================================================
+      ;; 5. `carp-kanren` Relational Seeder, `bind-params!`, Plotkin `anti-unify!`,
+      ;;    & 2D Strictly Convex Log-Concave Brascamp-Lieb Barrier Probe
+      ;; =======================================================================
+      (let [kb     (HotSpotsKanren.build-chamber-kb)
+            seeds3 (HotSpotsKanren.query-seeds-for-dim &kb 3 10)
+            seeds8 (HotSpotsKanren.query-seeds-for-dim &kb 8 10)
+            bnd-s  (HotSpotsKanren.format-bound-witness! &kb 3 2.04 0.0085)
+            law-s  (HotSpotsKanren.induce-witness-law! &kb 3 2.05 1.24 8 1.65 1.42)
+            ;; 6-plane strictly convex barrel potential V(x,y) = max_k (a_k x + b_k y + c_k)
+            ax     [ 0.0  2.2 -2.2  0.0  0.0  1.5]
+            by     [ 0.0  0.0  0.0  2.5 -2.5  1.5]
+            cz     [ 0.0 -0.8 -0.8 -0.6 -0.6 -1.1]
+            cvx2d  (HotSpots.probe-convex-2d 28 28 1.5 1.5 &ax &by &cz)]
+        (do
+          (set! state (assert-equal &state 2 (Array.length &seeds3)
+                        "carp-kanren clp(FD) prunes cubic-3 (<9 fins) and hyperoct-d (min-d=4) at d=3 -> 2 seeds"))
+          (set! state (assert-equal &state 3 (Array.length &seeds8)
+                        "carp-kanren unlocks hyperoct-d at d=8 -> 3 symmetry seeds"))
+          (set! state (assert-true &state (> (String.length &bnd-s) 20)
+                        "Kanren.bind-params! substitutes adjoint-optimized floats back into witness AST"))
+          (set! state (assert-true &state (> (String.length &law-s) 30)
+                        "Plotkin anti-unify! generalizes d=3 and d=8 certified witnesses into Param hull law"))
+          (set! state (assert-true &state (<= @(Pair.a &cvx2d) 1.001)
+                        "2D strictly convex potential satisfies Brascamp-Lieb boundary attainment (HS <= 1.001)"))))
+
+      ;; =======================================================================
+      ;; 6. Full-3D Unhomogenized Finite-Fin Threshold K* = 3 & 54-Face 4-Box /
+      ;;    6-Box Starlike Orthogonal Polyhedra (Banded IEEE-754 Interval LDL^T!)
+      ;; =======================================================================
+      (let [p-k1  (HotSpots.solve-polyhedron-3d 1 1.00 2.08 0.007 1)
+            c-k1  (HotSpots.certify-polyhedron-3d 1 1.00 2.08 0.007)
+            p-k2  (HotSpots.solve-polyhedron-3d 2 1.00 2.08 0.007 1)
+            c-k2  (HotSpots.certify-polyhedron-3d 2 1.00 2.08 0.007)
+            p-k3  (HotSpots.solve-polyhedron-3d 3 1.00 2.08 0.007 1)
+            c-k3  (HotSpots.certify-polyhedron-3d 3 1.00 2.08 0.007)
+            p-6bx (HotSpots.solve-polyhedron-3d 3 0.72 1.92 0.006 1)
+            c-6bx (HotSpots.certify-polyhedron-3d 3 0.72 1.92 0.006)]
+        (do
+          (set! state (assert-false &state
+                        (or @(HotSpotPoly3D.valid-hs &p-k1) @(HotSpotCert.certified &c-k1))
+                        "Full-3D K=1 (2-Box single-fin polyhedron) fails & is rejected by 3D interval certifier"))
+          (set! state (assert-false &state
+                        (or @(HotSpotPoly3D.valid-hs &p-k2) @(HotSpotCert.certified &c-k2))
+                        "Full-3D K=2 (3-Box crossed-fin polyhedron) fails & is rejected by 3D interval certifier"))
+          (set! state (assert-true &state
+                        (and @(HotSpotPoly3D.valid-hs &p-k3)
+                             (and @(HotSpotCert.certified &c-k3)
+                                  (> @(HotSpotCert.hs-cert-lo &c-k3) 1.025)))
+                        "Full-3D K*=3 54-Face 4-Box Polyhedron CERTIFIED Q.E.D. by Banded IEEE-754 Interval LDL^T (> 1.025)!"))
+          (set! state (assert-true &state
+                        (and @(HotSpotPoly3D.valid-hs &p-6bx)
+                             (and @(HotSpotCert.certified &c-6bx)
+                                  (> @(HotSpotCert.hs-cert-lo &c-6bx) 1.085)))
+                        "Full-3D K*=3 6-Box Swiss-Cross Polyhedron CERTIFIED Q.E.D. by Banded IEEE-754 Interval LDL^T (> 1.085)!"))))
+
+      (let [kb-p   (HotSpotsKanren.build-chamber-kb)
+            pfams  (HotSpotsKanren.query-polyhedral-3d-families &kb-p)]
+        (set! state (assert-equal &state 2 (Array.length &pfams)
+                      "carp-kanren K* >= 3 rule prunes 2-box (K=1) and 3-box (K=2), selecting 4-box-54face & 6-box-swiss-cross")))
+
+      (print-test-results &state)
+      (if (> @(Test.State.failed &state) 0) 1 0))))

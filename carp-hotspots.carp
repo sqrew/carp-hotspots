@@ -1,0 +1,8 @@
+;; =============================================================================
+;; carp-hotspots / carp-hotspots.carp
+;; Umbrella Entry Point for Low-d Hot-Spots Homotopy, Reverse-Mode Discrete
+;; Adjoints, IEEE-754 Interval LDL^T Proof Certifier, & carp-kanren Seeder.
+;; =============================================================================
+
+(load-once "hotspots_engine.carp")
+(load-once "hotspots_kanren.carp")

@@ -1,0 +1,128 @@
+;; =============================================================================
+;; carp-hotspots / hotspots_kanren.carp
+;; Relational Symmetry, Fin-Lattice & Continuous `Param` Chamber Seeder
+;; + Plotkin Anti-Unification Witness Rule Learner (`carp-kanren` Bridge).
+;; =============================================================================
+
+(load-once "../carp-kanren/carp-kanren.carp")
+(load-once "hotspots_engine.carp")
+
+(deftype HotSpotSeed [
+  sym-name  String
+  n-fins    Int
+  dim-d     Int
+  r-max     Double
+  theta     Double
+])
+
+(defmodule HotSpotsKanren
+  ;; Build a relational KnowledgeBase encoding 3D/d-D great-circle fin point groups
+  ;; and admissible spectral-gap aspect-ratio chambers via clp(FD) + Param intervals!
+  (defn build-chamber-kb []
+    (let [kb (KanrenKb.new)]
+      (do
+        ;; Great-circle honeycomb point-group symmetries: (fin-group <sym> <n-planes> <min-dim>)
+        (kanren-fact! &kb (fin-group single-1       1  3))
+        (kanren-fact! &kb (fin-group crossed-2      2  3))
+        (kanren-fact! &kb (fin-group cubic-3        3  3))
+        (kanren-fact! &kb (fin-group octahedral-9   9  3))
+        (kanren-fact! &kb (fin-group icosahedral-15 15 3))
+        (kanren-fact! &kb (fin-group hyperoct-d     24 4))
+
+        ;; Exact 3D orthogonal polyhedron chamber rule encoding sharp K* = 3 fin threshold!
+        ;; Prunes single-1 (K=1) and crossed-2 (K=2), admitting ONLY K >= 3 orthogonal box unions:
+        (kanren-fact! &kb (box-core-family poly-2box-saturn      1 1.00 18))
+        (kanren-fact! &kb (box-core-family poly-3box-crossed     2 1.00 34))
+        (kanren-fact! &kb (box-core-family poly-4box-54face      3 1.00 54))
+        (kanren-fact! &kb (box-core-family poly-6box-swisscross  3 0.72 78))
+
+        (kanren-rule! &kb (polyhedron-3d-witness ?family ?kfins ?faces ?r-param ?w-param) :-
+          (box-core-family ?family ?kfins ?bcore ?faces)
+          (fd-in ?kfins 1 9)
+          (fd-le 3 ?kfins)
+          (param ?r-param 1.85 2.25 2.05)
+          (param ?w-param 0.004 0.009 0.007))
+
+        ;; Dimension-regime rules linking dimension tier (d in 3..60) to ball-convergence radius R_d:
+        ;;   - compact-3d   : d in [3..4],   R in [1.75..2.60] (prior 2.05), theta in [0.005..0.018]
+        ;;   - mid-dim      : d in [5..10],  R in [1.45..2.05] (prior 1.65), theta in [0.008..0.032]
+        ;;   - upper-mid    : d in [11..20], R in [1.25..1.58] (prior 1.38), theta in [0.006..0.028]
+        ;;   - high-dim-ball: d in [21..60], R in [1.12..1.36] (prior 1.22), theta in [0.005..0.024]
+        (kanren-rule! &kb (hotspot-chamber ?sym ?nfins ?d ?r-param ?th-param) :-
+          (fin-group ?sym ?nfins ?min-d)
+          (fd-in ?d 3 60)
+          (fd-le 9 ?nfins)
+          (fd-le ?min-d ?d)
+          (conda
+            [(fd-le ?d 4)
+             (param ?r-param  1.75 2.60 2.05)
+             (param ?th-param 0.005 0.018 0.009)]
+            [(fd-le ?d 10)
+             (param ?r-param  1.45 2.05 1.65)
+             (param ?th-param 0.008 0.032 0.015)]
+            [(fd-le ?d 20)
+             (param ?r-param  1.25 1.58 1.38)
+             (param ?th-param 0.006 0.028 0.014)]
+            [(param ?r-param  1.12 1.36 1.22)
+             (param ?th-param 0.005 0.024 0.012)]))
+        kb)))
+
+  ;; Query `max-results` candidate chambers for a target dimension `d-target`
+  (defn query-seeds-for-dim [kb d-target max-results]
+    (let [ar   (KanrenKb.arena-ref kb)
+          sols (kanren-run kb max-results [?sym ?nfins ?r-param ?th-param]
+                 (hotspot-chamber ?sym ?nfins (unquote d-target) ?r-param ?th-param))
+          out  (the (Array HotSpotSeed) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (let [sol    (Array.unsafe-nth &sols i)
+                rtid   @(KanrenSolution.term sol)
+                params (KanrenSolution.params sol)]
+            (when (and (= (KanrenArena.tag-of ar rtid) KANREN_TERM_CONS)
+                       (>= (Array.length params) 2))
+              (let [ts    (KanrenArena.a-of ar rtid)
+                    rest1 (KanrenArena.b-of ar rtid)
+                    tn    (if (= (KanrenArena.tag-of ar rest1) KANREN_TERM_CONS)
+                            (KanrenArena.a-of ar rest1)
+                            0)
+                    sname (KanrenArena.format-term ar ts)
+                    nf    (if (= (KanrenArena.tag-of ar tn) KANREN_TERM_INT)
+                            (KanrenArena.a-of ar tn)
+                            9)
+                    rv    @(Array.unsafe-nth params 0)
+                    tv    @(Array.unsafe-nth params 1)]
+                (Array.push-back! &out (HotSpotSeed.init sname nf d-target rv tv))))))
+        out)))
+
+  ;; Plug Adjoint-optimized continuous parameters `(r-opt, th-opt)` back into a symbolic
+  ;; `carp-kanren` witness term via `Kanren.bind-params!`!
+  (defn format-bound-witness! [kb d-target r-opt th-opt]
+    (let [ar   (KanrenKb.arena-ref kb)
+          sols (kanren-run kb 1 (witness ?sym ?nfins (unquote d-target) ?r-param ?th-param)
+                 (hotspot-chamber ?sym ?nfins (unquote d-target) ?r-param ?th-param))]
+      (if (> (Array.length &sols) 0)
+        (let [sol   (Array.unsafe-nth &sols 0)
+              vals  [r-opt th-opt]
+              btid  (Kanren.bind-params! kb sol &vals)]
+          (KanrenArena.format-term ar btid))
+        @"(unmatched)")))
+
+  ;; Query admissible 3D orthogonal polyhedral witnesses (pruning K=1 and K=2 via K* >= 3!)
+  (defn query-polyhedral-3d-families [kb]
+    (let [sols (kanren-run kb 10 [?family ?kfins ?faces]
+                 (polyhedron-3d-witness ?family ?kfins ?faces ?r ?w))
+          out  (the (Array String) [])]
+      (do
+        (for [i 0 (Array.length &sols)]
+          (Array.push-back! &out @(KanrenSolution.sexp (Array.unsafe-nth &sols i))))
+        out)))
+
+  ;; Induce a generalized relational witness template from two certified hot-spot
+  ;; discovery records using Plotkin's Least General Generalization (`anti-unify!`)!
+  (defn induce-witness-law! [kb d1 r1 hs1 d2 r2 hs2]
+    (let [ar  (KanrenKb.arena-ref kb)
+          w1  (kanren-term kb (certified-hotspot octahedral-9 (unquote d1) (unquote r1) (unquote hs1)))
+          w2  (kanren-term kb (certified-hotspot octahedral-9 (unquote d2) (unquote r2) (unquote hs2)))
+          lgg (KanrenInduce.anti-unify! kb w1 w2)]
+      (KanrenArena.format-term ar lgg)))
+)

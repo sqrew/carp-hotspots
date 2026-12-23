@@ -1,0 +1,280 @@
+;; =============================================================================
+;; carp-hotspots / hotspots_engine.carp
+;; Zero-GC Carp Bindings for d-Dimensional Hot-Spots Homotopy, Reverse-Mode
+;; Discrete IFT Adjoint Optimization, & Outward-Rounded Interval Certification.
+;; =============================================================================
+
+(relative-include "hotspots_runtime.h")
+
+(use Double)
+
+(deftype HotSpotSolve [
+  dim-d      Double
+  r-max      Double
+  mu-rad1    Double
+  mu-rad2    Double
+  mu-dip1    Double
+  hs-pos     Double
+  hs-abs     Double
+  valid-hs   Bool
+  m-profile  (Array Double)
+  u-rad      (Array Double)
+  u-dip      (Array Double)
+])
+
+(deftype HotSpotCert [
+  certified  Bool
+  dim-d      Int
+  r-max      Double
+  mu-rad-hi  Double
+  mu-dip-lo  Double
+  mu-rad2-lo Double
+  u0-lo      Double
+  bnd-hi     Double
+  hs-cert-lo Double
+  err-inf-hi Double
+])
+
+(deftype HotSpotPoly3D [
+  k-fins     Int
+  b-core     Double
+  r-fin      Double
+  w-fin      Double
+  n-dof      Int
+  mu-sym1    Double
+  mu-sym2    Double
+  mu-odd-min Double
+  hs-pos     Double
+  max-over-u0 Double
+  valid-hs   Bool
+])
+
+(defmodule HotSpots
+  (deftemplate c-arr-ptr
+    (Fn [(Ref (Array Double))] (Ptr Double))
+    "double* $NAME(Array* a)"
+    "$DECL { return (double*)a->data; }")
+
+  (deftemplate c-solve-poly3d
+    (Fn [Int Double Double Double Int (Ptr Double)] Int)
+    "int $NAME(int kf, double bc, double rf, double wf, int sc, double* s)"
+    "$DECL { return ch_solve_3d_polyhedron_c(kf, bc, rf, wf, sc, s); }")
+
+  (deftemplate c-certify-poly3d
+    (Fn [Int Double Double Double (Ptr Double)] Int)
+    "int $NAME(int kf, double bc, double rf, double wf, double* cert)"
+    "$DECL { return ch_certify_3d_polyhedron_interval_c(kf, bc, rf, wf, cert); }")
+
+  (deftemplate c-solve-starball
+    (Fn [Int Double Double (Ptr Double) (Ptr Double) (Ptr Double) (Ptr Double)] Int)
+    "int $NAME(int N, double d, double R, double* mp, double* ur, double* ud, double* s)"
+    "$DECL { return ch_solve_starball_c(N, d, R, mp, ur, ud, s); }")
+
+  (deftemplate c-adjoint-grad
+    (Fn [Int Double Double Int Double Double Double (Ptr Double) (Ptr Double)] Double)
+    "double $NAME(int N, double d, double R, int ic, double tau, double gap, double pw, double* mp, double* gm)"
+    "$DECL { return ch_adjoint_grad_starball_c(N, d, R, ic, tau, gap, pw, mp, gm); }")
+
+  (deftemplate c-optimize-adjoint
+    (Fn [Int Double Double Double Int Double Double (Ptr Double) (Ptr Double)] Double)
+    "double $NAME(int N, double d, double R, double th, int steps, double lr, double gap, double* mp, double* s)"
+    "$DECL { return ch_optimize_starball_adjoint_c(N, d, R, th, steps, lr, gap, mp, s); }")
+
+  (deftemplate c-certify-interval
+    (Fn [Int Int Double (Ptr Double) (Ptr Double)] Int)
+    "int $NAME(int N, int d_int, double R, double* mp, double* cert)"
+    "$DECL { return ch_certify_starball_interval_c(N, d_int, R, mp, cert); }")
+
+  (deftemplate c-probe-convex-2d
+    (Fn [Int Int Double Double Int (Ptr Double) (Ptr Double) (Ptr Double) (Ptr Double)] Double)
+    "double $NAME(int nx, int ny, double lx, double ly, int np, double* ax, double* by, double* cz, double* mu_out)"
+    "$DECL { return ch_probe_2d_convex_potential_c(nx, ny, lx, ly, np, ax, by, cz, mu_out); }")
+
+  ;; Build a constant-angle conical starlike-to-convex homotopy profile m(r; tau) on [0, R_max]:
+  ;;   tau = 0.0 -> Atar-Burdzy conical finned starball (solid-angle fill = theta)
+  ;;   tau = 1.0 -> 100% convex d-ball B_d(R_max) (solid-angle fill = 1.0)
+  (defn make-homotopy-profile [n r-max theta tau]
+    (let [dr (/ r-max (Double.from-int n))
+          fill (+ (* (- 1.0 tau) theta) tau)
+          arr (Array.replicate n &1.0)]
+      (do
+        (for [i 0 n]
+          (let [rc (* (+ (Double.from-int i) 0.5) dr)]
+            (when (>= rc 1.0)
+              (Array.aset! &arr i fill))))
+        arr)))
+
+  ;; Build a constant-cross-section tapered starlike-to-convex homotopy profile on [0, R_max]:
+  ;;   m_star(r) = theta1 * r^{-(d - 1)} for r >= 1.0 (strictly decreasing => 100% starlike,
+  ;;   canceling the r^{d-1} centrifugal drift so R_d = 1 + O(1/sqrt(d)) -> 1 as d -> inf!)
+  ;;   tau = 0.0 -> constant-thickness finned d-starball
+  ;;   tau = 1.0 -> 100% convex d-ball B_d(R_max)
+  (defn make-tapered-homotopy-profile [n dim-d r-max theta1 tau]
+    (let [dr (/ r-max (Double.from-int n))
+          arr (Array.replicate n &1.0)]
+      (do
+        (for [i 0 n]
+          (let [rc (* (+ (Double.from-int i) 0.5) dr)]
+            (when (>= rc 1.0)
+              (let [m-star (* theta1 (pow rc (- 1.0 dim-d)))
+                    fill   (+ (* (- 1.0 tau) m-star) tau)]
+                (Array.aset! &arr i fill)))))
+        arr)))
+
+  ;; Evaluate forward radial + dipole spectrum and Hot-Spots ratios
+  (defn solve [dim-d r-max m-prof]
+    (let [n (Array.length m-prof)
+          ur (Array.replicate n &0.0)
+          ud (Array.replicate n &0.0)
+          sm (Array.replicate 6 &0.0)
+          rc (c-solve-starball n dim-d r-max
+               (c-arr-ptr m-prof) (c-arr-ptr &ur) (c-arr-ptr &ud) (c-arr-ptr &sm))]
+      (do
+        (ignore rc)
+        (HotSpotSolve.init
+          dim-d
+          r-max
+          @(Array.unsafe-nth &sm 0)
+          @(Array.unsafe-nth &sm 1)
+          @(Array.unsafe-nth &sm 2)
+          @(Array.unsafe-nth &sm 3)
+          @(Array.unsafe-nth &sm 4)
+          (> @(Array.unsafe-nth &sm 5) 0.5)
+          @m-prof
+          ur
+          ud))))
+
+  ;; Compute exact reverse-mode IFT discrete adjoint gradient wrt m-prof
+  (defn adjoint-grad [dim-d r-max tau-lse gap-tgt pen-w m-prof]
+    (let [n (Array.length m-prof)
+          dr (/ r-max (Double.from-int n))
+          ic 0
+          gm (Array.replicate n &0.0)]
+      (do
+        (for [i 0 n]
+          (when (< (* (+ (Double.from-int i) 0.5) dr) 1.0)
+            (set! ic (+ i 1))))
+        (let [j-val (c-adjoint-grad n dim-d r-max ic tau-lse gap-tgt pen-w
+                      (c-arr-ptr m-prof) (c-arr-ptr &gm))]
+          (Pair.init j-val gm)))))
+
+  ;; Optimize monotone starlike profile m(r) via IFT Discrete Adjoints + Isotonic PAVA
+  ;; Warm-starts from constant-cross-section tapered starball m_0(r) = max(theta-min, 0.015 * r^{-(d-1)})
+  (defn optimize-profile [n dim-d r-max theta-min steps lr gap-tgt]
+    (let [th1 (max theta-min 0.012)
+          mp  (make-tapered-homotopy-profile n dim-d r-max th1 0.0)
+          flr (* th1 (pow r-max (- 1.0 dim-d)))
+          tmin (min theta-min flr)
+          sm  (Array.replicate 6 &0.0)
+          jv  (c-optimize-adjoint n dim-d r-max tmin steps lr gap-tgt
+                (c-arr-ptr &mp) (c-arr-ptr &sm))]
+      (do
+        (ignore jv)
+        (solve dim-d r-max &mp))))
+
+  ;; Binary search the exact Tapered-Starlike -> Convex bifurcation threshold tau*(d) in [0, 1]
+  ;; where mu_rad(tau*) == mu_dip(tau*) (above tau*, boundary dipole wins!)
+  (defn find-convexity-wall [n dim-d r-max theta-base]
+    (let [lo 0.0
+          hi 1.0]
+      (do
+        (for [it 0 28]
+          (let [mid (* 0.5 (+ lo hi))
+                mp (make-tapered-homotopy-profile n dim-d r-max theta-base mid)
+                res (solve dim-d r-max &mp)]
+            (if @(HotSpotSolve.valid-hs &res)
+              (set! lo mid)
+              (set! hi mid))))
+        lo)))
+
+  ;; Run outward-rounded IEEE-754 (`fesetround`) Interval LDL^T Proof Certifier!
+  (defn certify [dim-d-int r-max m-prof]
+    (let [n (Array.length m-prof)
+          ct (Array.replicate 8 &0.0)
+          ok (c-certify-interval n dim-d-int r-max (c-arr-ptr m-prof) (c-arr-ptr &ct))]
+      (HotSpotCert.init
+        (and (= ok 1) (> @(Array.unsafe-nth &ct 0) 0.5))
+        dim-d-int
+        r-max
+        @(Array.unsafe-nth &ct 1)
+        @(Array.unsafe-nth &ct 2)
+        @(Array.unsafe-nth &ct 3)
+        @(Array.unsafe-nth &ct 4)
+        @(Array.unsafe-nth &ct 5)
+        @(Array.unsafe-nth &ct 6)
+        @(Array.unsafe-nth &ct 7))))
+
+  ;; Probe a 2D strictly convex potential V(x,y) = max_k(ax_k*x + by_k*y + cz_k)
+  (defn probe-convex-2d [nx ny lx ly ax by cz]
+    (let [np (Array.length ax)
+          mu 0.0
+          hs (c-probe-convex-2d nx ny lx ly np
+               (c-arr-ptr ax) (c-arr-ptr by) (c-arr-ptr cz) (Pointer.address &mu))]
+      (Pair.init hs mu)))
+
+  ;; Full-3D Unhomogenized Starlike Orthogonal Polyhedron 8-Sector Solver!
+  ;;   b-core = 1.00 -> 54-Face 4-Box Polyhedron ([-1,1]^3 U K square fin plates)
+  ;;   b-core < 1.00 -> 6-Box Swiss-Cross Polyhedron (Core_3(b) U K square fin plates)
+  (defn solve-polyhedron-3d [k-fins b-core r-fin w-fin scale]
+    (let [sm (Array.replicate 7 &0.0)
+          rc (c-solve-poly3d k-fins b-core r-fin w-fin scale (c-arr-ptr &sm))]
+      (do
+        (ignore rc)
+        (HotSpotPoly3D.init
+          k-fins
+          b-core
+          r-fin
+          w-fin
+          (Double.to-int @(Array.unsafe-nth &sm 5))
+          @(Array.unsafe-nth &sm 0)
+          @(Array.unsafe-nth &sm 1)
+          @(Array.unsafe-nth &sm 2)
+          @(Array.unsafe-nth &sm 3)
+          @(Array.unsafe-nth &sm 4)
+          (> @(Array.unsafe-nth &sm 6) 0.5)))))
+
+  ;; Full-3D Outward-Rounded IEEE-754 Banded Interval LDL^T Proof Certifier on 3D Polyhedra!
+  (defn certify-polyhedron-3d [k-fins b-core r-fin w-fin]
+    (let [ct (Array.replicate 8 &0.0)
+          ok (c-certify-poly3d k-fins b-core r-fin w-fin (c-arr-ptr &ct))]
+      (HotSpotCert.init
+        (and (= ok 1) (> @(Array.unsafe-nth &ct 0) 0.5))
+        3
+        r-fin
+        @(Array.unsafe-nth &ct 1)
+        @(Array.unsafe-nth &ct 2)
+        @(Array.unsafe-nth &ct 3)
+        @(Array.unsafe-nth &ct 4)
+        @(Array.unsafe-nth &ct 5)
+        @(Array.unsafe-nth &ct 6)
+        @(Array.unsafe-nth &ct 7))))
+
+  (defn format-cert [cert]
+    (let [status (if @(HotSpotCert.certified cert) @"CERTIFIED Q.E.D." @"UNVERIFIED")]
+      (fmt "[%s | d=%d R=%.3f] mu_rad <= %.6f < %.6f <= mu_dip (mu_rad2 >= %.6f) | u(0) >= %.6f > %.6f >= max_bnd | HS_Ratio >= %.6f (+-%.2e)"
+           &status
+           @(HotSpotCert.dim-d cert)
+           @(HotSpotCert.r-max cert)
+           @(HotSpotCert.mu-rad-hi cert)
+           @(HotSpotCert.mu-dip-lo cert)
+           @(HotSpotCert.mu-rad2-lo cert)
+           @(HotSpotCert.u0-lo cert)
+           @(HotSpotCert.bnd-hi cert)
+           @(HotSpotCert.hs-cert-lo cert)
+           @(HotSpotCert.err-inf-hi cert))))
+
+  (defn format-poly3d-cert [label k-fins cert]
+    (let [status (if @(HotSpotCert.certified cert) @"3D CERTIFIED Q.E.D." @"3D REJECTED")]
+      (fmt "[%s | %s (K=%d fins, R=%.2f)] mu_sym1 <= %.6f < %.6f <= mu_odd (mu_sym2 >= %.6f) | u(0,0,0) >= %.6f > %.6f >= max_3d_bnd | 3D_HS_Ratio >= %.6f (+-%.2e)"
+           &status
+           label
+           k-fins
+           @(HotSpotCert.r-max cert)
+           @(HotSpotCert.mu-rad-hi cert)
+           @(HotSpotCert.mu-dip-lo cert)
+           @(HotSpotCert.mu-rad2-lo cert)
+           @(HotSpotCert.u0-lo cert)
+           @(HotSpotCert.bnd-hi cert)
+           @(HotSpotCert.hs-cert-lo cert)
+           @(HotSpotCert.err-inf-hi cert))))
+)

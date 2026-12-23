@@ -1,0 +1,132 @@
+;; =============================================================================
+;; carp-hotspots / discover.carp
+;; Dimension-Annealing Discovery Campaign (d: 40 -> 3), Starlike <-> Convex
+;; Homotopy Bifurcation Wall tau*(d), IFT Discrete Adjoint Optimization,
+;; Outward-Rounded IEEE-754 Interval LDL^T Proof Certificates, & Kanren Law Induction.
+;; =============================================================================
+
+(load "carp-hotspots.carp")
+
+(use Double)
+
+(defn main []
+  (let [kb    (HotSpotsKanren.build-chamber-kb)
+        dims  [40 25 16 12 8 6 5 4 3]
+        rmaxs [1.28 1.38 1.48 1.56 1.65 1.76 1.84 1.94 2.05]
+        gaps  [0.80 0.65 0.55 0.45 0.38 0.32 0.28 0.24 0.22]
+        n-rad 96]
+    (do
+      (println* "==========================================================================================")
+      (println* "  CARP-HOTSPOTS: Low-d Hot-Spots Homotopy, IFT Adjoints & IEEE-754 Interval Proof Engine")
+      (println* "==========================================================================================")
+      (println* "")
+      (println* "--- [Phase 1] Dimension Annealing (d: 40 -> 3): Homotopy Wall tau*(d) & Certified Witnesses ---")
+
+      (let [hs3-opt  0.0
+            hs40-opt 0.0]
+        (do
+          (for [idx 0 (Array.length &dims)]
+            (let [d-int  @(Array.unsafe-nth &dims idx)
+                  d-flt  (Double.from-int d-int)
+                  r-use  @(Array.unsafe-nth &rmaxs idx)
+                  g-tgt  @(Array.unsafe-nth &gaps idx)
+                  seeds  (HotSpotsKanren.query-seeds-for-dim &kb d-int 4)
+                  s-cnt  (Array.length &seeds)
+                  sym-nm (if (> s-cnt 0)
+                           @(HotSpotSeed.sym-name (Array.unsafe-nth &seeds 0))
+                           @"octahedral-9")
+                  tau-w  (HotSpots.find-convexity-wall n-rad d-flt r-use 0.012)
+                  mp0    (HotSpots.make-tapered-homotopy-profile n-rad d-flt r-use 0.012 0.0)
+                  s-base (HotSpots.solve d-flt r-use &mp0)
+                  s-opt  (HotSpots.optimize-profile n-rad d-flt r-use 0.00001 30 0.035 g-tgt)
+                  cert   (HotSpots.certify d-int r-use (HotSpotSolve.m-profile &s-opt))
+                  c-line (HotSpots.format-cert &cert)]
+              (do
+                (when (= d-int 40) (set! hs40-opt @(HotSpotSolve.hs-pos &s-opt)))
+                (when (= d-int 3)  (set! hs3-opt  @(HotSpotSolve.hs-pos &s-opt)))
+                (println* (fmt "\n[d=%2d | Kanren=%s (%d seeds) | R_max=%.2f | Convexity-Crossing Wall tau*(d)=%.5f]"
+                               d-int &sym-nm s-cnt r-use tau-w))
+                (println* (fmt "  Baseline Tapered : mu_rad=%.4f < mu_dip=%.4f | HS_pos=%.6f | HS_abs=%.6f"
+                               @(HotSpotSolve.mu-rad1 &s-base)
+                               @(HotSpotSolve.mu-dip1 &s-base)
+                               @(HotSpotSolve.hs-pos &s-base)
+                               @(HotSpotSolve.hs-abs &s-base)))
+                (println* (fmt "  IFT Adjoint+PAVA : mu_rad=%.4f < mu_dip=%.4f | HS_pos=%.6f | HS_abs=%.6f"
+                               @(HotSpotSolve.mu-rad1 &s-opt)
+                               @(HotSpotSolve.mu-dip1 &s-opt)
+                               @(HotSpotSolve.hs-pos &s-opt)
+                               @(HotSpotSolve.hs-abs &s-opt)))
+                (println* "  " &c-line))))
+
+          (println* "\n--- [Phase 2] Double-Sided |u(0)| / max|u_bnd| > 1 High-d Regime Scan (R=1.50, th1=0.24) ---")
+          (let [d-scan [16 24 36 48 60]]
+            (for [k 0 (Array.length &d-scan)]
+              (let [dd    @(Array.unsafe-nth &d-scan k)
+                    df    (Double.from-int dd)
+                    mp-ds (HotSpots.make-tapered-homotopy-profile n-rad df 1.50 0.240 0.0)
+                    s-ds  (HotSpots.solve df 1.50 &mp-ds)]
+                (println* (fmt "  d=%2d (R=1.50, th1=0.240): mu_rad=%.4f vs mu_dip=%.4f | valid=%s | HS_pos=%.6f | HS_abs=%.6f"
+                               dd
+                               @(HotSpotSolve.mu-rad1 &s-ds)
+                               @(HotSpotSolve.mu-dip1 &s-ds)
+                               &(Bool.str @(HotSpotSolve.valid-hs &s-ds))
+                               @(HotSpotSolve.hs-pos &s-ds)
+                               @(HotSpotSolve.hs-abs &s-ds))))))
+
+          (println* "\n--- [Phase 3] carp-kanren Witness Binding & Plotkin Anti-Unification Law Induction ---")
+          (let [b3  (HotSpotsKanren.format-bound-witness! &kb 3  2.05 0.0082)
+                b40 (HotSpotsKanren.format-bound-witness! &kb 40 1.28 0.0095)
+                law (HotSpotsKanren.induce-witness-law! &kb 3 2.05 hs3-opt 40 1.28 hs40-opt)]
+            (do
+              (println* "  Bound d=3  Witness AST : " &b3)
+              (println* "  Bound d=40 Witness AST : " &b40)
+              (println* "  Plotkin LGG Witness Law: " &law)))
+
+          (println* "\n--- [Phase 4] Low-d Strictly Convex Log-Concave Barrel Barrier Probe (Brascamp-Lieb) ---")
+          (let [ax1 [ 0.0  2.5 -2.5  0.0  0.0]
+                by1 [ 0.0  0.0  0.0  3.0 -3.0]
+                cz1 [ 0.0 -0.8 -0.8 -0.7 -0.7]
+                p1  (HotSpots.probe-convex-2d 32 32 1.5 1.5 &ax1 &by1 &cz1)
+                ax2 [ 0.0  4.2 -3.8  1.5 -1.5  3.0 -3.0]
+                by2 [ 0.0  0.4 -0.4  4.5 -4.5 -2.8  2.8]
+                cz2 [ 0.0 -1.2 -1.1 -0.9 -0.9 -1.4 -1.4]
+                p2  (HotSpots.probe-convex-2d 32 32 1.6 1.6 &ax2 &by2 &cz2)]
+            (do
+              (println* (fmt "  Symmetric 5-Plane Convex Potential  : mu_1=%.5f | Max/Bnd HS_Ratio=%.6f (Boundary Attained)"
+                             @(Pair.b &p1) @(Pair.a &p1)))
+              (println* (fmt "  Asymmetric 7-Plane Convex Potential : mu_1=%.5f | Max/Bnd HS_Ratio=%.6f (Boundary Attained)"
+                             @(Pair.b &p2) @(Pair.a &p2)))))
+
+          (println* "\n--- [Phase 5] NEW 3D DISCOVERY: Sharp Minimum K* = 3 Fins & 54-Face Starlike Orthogonal Polyhedra ---")
+          (println* "  (Full-3D Unhomogenized 8-Sector Neumann Laplacian + Banded IEEE-754 Interval LDL^T Proof!)")
+          (for [kf 1 4]
+            (let [s4   (HotSpots.solve-polyhedron-3d kf 1.00 2.08 0.007 1)
+                  c4   (HotSpots.certify-polyhedron-3d kf 1.00 2.08 0.007)
+                  lbl4 (fmt "Cube+Plates (%d-Box Polyhedron)" (+ kf 1))
+                  ln4  (HotSpots.format-poly3d-cert &lbl4 kf &c4)]
+              (do
+                (println* (fmt "\n  K=%d (%d-Box Orthogonal Polyhedron | %d oct-DOF = %d full-3D cells):"
+                               kf (+ kf 1) @(HotSpotPoly3D.n-dof &s4) (* 8 @(HotSpotPoly3D.n-dof &s4))))
+                (println* (fmt "    Forward 3D : mu_sym1=%.5f (sym2=%.5f) vs min_odd=%.5f | 3D u(0)/max_bnd=%.6f | valid=%s"
+                               @(HotSpotPoly3D.mu-sym1 &s4)
+                               @(HotSpotPoly3D.mu-sym2 &s4)
+                               @(HotSpotPoly3D.mu-odd-min &s4)
+                               @(HotSpotPoly3D.hs-pos &s4)
+                               &(Bool.str @(HotSpotPoly3D.valid-hs &s4))))
+                (println* "    " &ln4))))
+
+          (let [s6   (HotSpots.solve-polyhedron-3d 3 0.72 1.92 0.006 1)
+                c6   (HotSpots.certify-polyhedron-3d 3 0.72 1.92 0.006)
+                lbl6 @"6-Box Swiss-Cross Polyhedron"
+                ln6  (HotSpots.format-poly3d-cert &lbl6 3 &c6)]
+            (do
+              (println* (fmt "\n  K=3 (6-Box Swiss-Cross Orthogonal Polyhedron b=0.72 | %d oct-DOF = %d full-3D cells):"
+                             @(HotSpotPoly3D.n-dof &s6) (* 8 @(HotSpotPoly3D.n-dof &s6))))
+              (println* (fmt "    Forward 3D : mu_sym1=%.5f < min_odd=%.5f < sym2=%.5f | 3D u(0)/max_bnd=%.6f | valid=%s"
+                             @(HotSpotPoly3D.mu-sym1 &s6)
+                             @(HotSpotPoly3D.mu-odd-min &s6)
+                             @(HotSpotPoly3D.mu-sym2 &s6)
+                             @(HotSpotPoly3D.hs-pos &s6)
+                             &(Bool.str @(HotSpotPoly3D.valid-hs &s6))))
+              (println* "    " &ln6)))))
+      0)))

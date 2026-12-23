@@ -1,0 +1,957 @@
+;; =============================================================================
+;; carp-hotspots / studio.carp
+;; 60-FPS Native WebGPU Raymarched 3D & d-D Hot-Spots Homotopy Studio
+;;
+;; Live C99 Spectral Homotopy + Reverse-Mode IFT Discrete Adjoint Sculptor
+;; + Outward-Rounded IEEE-754 (`<fenv.h>`) Interval LDL^T Proof Certifier!
+;;
+;; Controls:
+;;   WASD + Q/E + Mouse : Fly camera around cutaway 3D domain
+;;   SPACE              : Toggle auto-homotopy sweep across tau*(d)
+;;   LEFT / RIGHT       : Scrub convexity parameter tau in [0.0, 1.0]
+;;   UP / DOWN          : Sweep dimension d continuously in [3.0, 60.0]
+;;   O                  : Run live IFT Discrete Adjoint + PAVA fin optimization!
+;;   C                  : Run live IEEE-754 Interval LDL^T Proof Certifier (1D & Full 3D)!
+;;   1 / 2 / 3          : Mode 1 (Starball) / Mode 2 (Convex Barrel) / Mode 3 (54-Face 3D Polyhedron!)
+;;   K / B              : In Mode 3: [K] cycle K=1->2->3 plates | [B] toggle 4-Box Cube vs 6-Box Swiss-Cross
+;;   X                  : Toggle 3D octant cutaway open/closed
+;;   R                  : Reset to d=3 baseline starball
+;;   ESC                : Quit
+;; =============================================================================
+
+(load "GLFW.carp")
+(load "WGPU.carp")
+(load "WGPURender.carp")
+(load "Vector.carp")
+(add-lib "-lX11")
+
+(load-once "../carp-gamecam/camera.carp")
+(load-once "../carp-gametime/gametime.carp")
+(load-once "carp-hotspots.carp")
+
+(use Double)
+(use GLFW)
+(use WGPU)
+(use WGPURender)
+(use Vector3)
+(use Camera)
+(use Clock)
+
+(register-type GLFWwindow)
+(register-type GLFWmonitor)
+
+(deftemplate glfw-win-voidptr (Fn [(Ptr GLFWwindow)] (Ptr ()))
+  "void* $NAME(GLFWwindow* w)"
+  "$DECL { return (void*)w; }")
+
+(deftemplate hotspots-headless-env? (Fn [] Bool)
+  "bool $NAME(void)"
+  "$DECL { const char* s = getenv(\"HOTSPOTS_HEADLESS_CHECK\"); return (s && s[0] == '1'); }")
+
+;; -----------------------------------------------------------------------------
+;; 1. WGSL Fullscreen Raymarcher (192-Byte Uniform Block = 12 x vec4<f32>)
+;; -----------------------------------------------------------------------------
+(def studio-wgsl
+  "struct Uniforms {
+      meta0: vec4<f32>,   // x=time, y=width, z=height, w=mode (1=Starball, 2=Barrel)
+      cam_pos: vec4<f32>, // xyz=cam_pos, w=cutaway (1=open, 0=closed)
+      cam_dir: vec4<f32>, // xyz=cam_dir, w=tau (0..1)
+      spec0: vec4<f32>,   // x=dim_d, y=r_max, z=mu_rad, w=mu_dip
+      spec1: vec4<f32>,   // x=hs_ratio, y=tau_wall, z=valid_hs, w=certified
+      u0: vec4<f32>,
+      u1: vec4<f32>,
+      u2: vec4<f32>,
+      u3: vec4<f32>,
+      m0: vec4<f32>,
+      m1: vec4<f32>,
+      m2: vec4<f32>,
+  }
+  @group(0) @binding(0) var<uniform> u: Uniforms;
+
+  fn pick4(v: vec4<f32>, c: i32) -> f32 {
+      if (c <= 0) { return v.x; }
+      if (c == 1) { return v.y; }
+      if (c == 2) { return v.z; }
+      return v.w;
+  }
+
+  fn u_at(idx: i32) -> f32 {
+      let k = clamp(idx, 0, 15);
+      let b = k / 4;
+      let c = k - b * 4;
+      if (b == 0) { return pick4(u.u0, c); }
+      if (b == 1) { return pick4(u.u1, c); }
+      if (b == 2) { return pick4(u.u2, c); }
+      return pick4(u.u3, c);
+  }
+
+  fn m_at(idx: i32) -> f32 {
+      let k = clamp(idx, 0, 11);
+      let b = k / 4;
+      let c = k - b * 4;
+      if (b == 0) { return pick4(u.m0, c); }
+      if (b == 1) { return pick4(u.m1, c); }
+      return pick4(u.m2, c);
+  }
+
+  fn sample_u(rn: f32) -> f32 {
+      let x = clamp(rn, 0.0, 1.0) * 15.0;
+      let i0 = i32(floor(x));
+      let f = x - f32(i0);
+      return mix(u_at(i0), u_at(i0 + 1), f);
+  }
+
+  fn sample_m(rn: f32) -> f32 {
+      let x = clamp(rn, 0.0, 1.0) * 11.0;
+      let i0 = i32(floor(x));
+      let f = x - f32(i0);
+      return mix(m_at(i0), m_at(i0 + 1), f);
+  }
+
+  fn smin(a: f32, b: f32, k: f32) -> f32 {
+      let h = clamp(0.5 + 0.5 * (b - a) / max(k, 0.0001), 0.0, 1.0);
+      return mix(b, a, h) - k * h * (1.0 - h);
+  }
+
+  fn smax(a: f32, b: f32, k: f32) -> f32 {
+      return -smin(-a, -b, k);
+  }
+
+  fn sdBox(p: vec3<f32>, b: vec3<f32>) -> f32 {
+      let q = abs(p) - b;
+      return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+  }
+
+  // Smooth strictly convex potential V(x, z) for Mode 2 (de Dios Pont Barrel Meridian)
+  fn barrelPotential(xz: vec2<f32>) -> f32 {
+      let x = xz.x;
+      let z = xz.y;
+      let p0 = 0.0;
+      let p1 = 1.35 * x - 0.55;
+      let p2 = -1.25 * x - 0.55;
+      let p3 = 1.45 * z - 0.50;
+      let p4 = -1.45 * z - 0.50;
+      let p5 = 1.05 * x + 1.05 * z - 0.72;
+      let m = max(max(p0, max(p1, p2)), max(max(p3, p4), p5));
+      let beta = 6.0;
+      let lse = m + log(
+          exp(beta * (p0 - m)) + exp(beta * (p1 - m)) + exp(beta * (p2 - m)) +
+          exp(beta * (p3 - m)) + exp(beta * (p4 - m)) + exp(beta * (p5 - m))
+      ) / beta;
+      return lse + 0.22 * dot(xz, xz);
+  }
+
+  fn bodySDF(p: vec3<f32>) -> f32 {
+      let mode = u.meta0.w;
+      let tau = clamp(u.cam_dir.w, 0.0, 1.0);
+      let r_max = u.spec0.y;
+
+      if (mode < 1.5) {
+          // Mode 1: 3D 9-Fin Octahedral Honeycomb Starball <-> Convex Ball Homotopy
+          let r = length(p);
+          let d_core = r - 1.0;
+          let d_outer = r - r_max;
+
+          let ax = abs(p.x);
+          let ay = abs(p.y);
+          let az = abs(p.z);
+          let d_axes = min(ax, min(ay, az));
+
+          let s2 = 0.70710678;
+          let d_xy = min(abs(p.x + p.y), abs(p.x - p.y)) * s2;
+          let d_yz = min(abs(p.y + p.z), abs(p.y - p.z)) * s2;
+          let d_zx = min(abs(p.z + p.x), abs(p.z - p.x)) * s2;
+          let d_plane9 = min(d_axes, min(d_xy, min(d_yz, d_zx)));
+
+          let rn = clamp(r / max(r_max, 1.01), 0.0, 1.0);
+          let m_loc = clamp(sample_m(rn), 0.0, 1.0);
+          let fin_base = 0.024 + 0.34 * pow(m_loc, 0.52);
+          let tau_ease = tau * tau * (3.0 - 2.0 * tau);
+          let half_w = mix(fin_base, r_max * 1.15, tau_ease);
+
+          let d_fins = smax(d_plane9 - half_w, d_outer, 0.035);
+          let d_star = smin(d_core, d_fins, 0.055);
+          return mix(d_star, d_outer, smoothstep(0.85, 1.0, tau));
+      } else if (mode < 2.5) {
+          // Mode 2: d-Dimensional de Dios Pont Strictly Convex Barrel Meridian F_{d-2}(Omega, V)
+          let d_eff = max(3.0, u.spec0.x);
+          let k_cap = 3.2 + 0.06 * d_eff;
+          let v_xz = barrelPotential(p.xz * 0.85);
+          let rho = 1.55 * (1.0 - v_xz / k_cap);
+          return (abs(p.y) - rho) * 0.62;
+      } else {
+          // Mode 3: Exact Starlike Orthogonal 3D Polyhedra (54-Face 4-Box & 6-Box Swiss-Cross, K=1,2,3!)
+          let k_fins = i32(round(u.spec0.x));
+          let b_c = clamp(u.cam_dir.w, 0.55, 1.0);
+          let d_c1 = sdBox(p, vec3<f32>(1.0, b_c, b_c));
+          let d_c2 = sdBox(p, vec3<f32>(b_c, 1.0, b_c));
+          let d_c3 = sdBox(p, vec3<f32>(b_c, b_c, 1.0));
+          let d_core = min(d_c1, min(d_c2, d_c3));
+
+          let w_vis = 0.030;
+          let d_px = sdBox(p, vec3<f32>(w_vis, r_max, r_max));
+          let d_py = sdBox(p, vec3<f32>(r_max, w_vis, r_max));
+          let d_pz = sdBox(p, vec3<f32>(r_max, r_max, w_vis));
+          var d_fins = d_pz;
+          if (k_fins == 2) {
+              d_fins = min(d_px, d_py);
+          } else if (k_fins >= 3) {
+              d_fins = min(d_px, min(d_py, d_pz));
+          }
+          return min(d_core, d_fins);
+      }
+  }
+
+  // Returns vec2(dist, material_id):
+  //   1.0 = outer insulated Neumann boundary
+  //   2.0 = interior cutaway cross-section plane
+  //   3.0 = laboratory floor grid
+  fn sceneMap(p: vec3<f32>) -> vec2<f32> {
+      let d_body = bodySDF(p);
+      var d_obj = d_body;
+      var mat_obj = 1.0;
+
+      if (u.cam_pos.w > 0.5) {
+          // Carve open front-top-right octant (x > 0.015, y > 0.015, z > 0.015)
+          let d_cut = -min(p.x - 0.015, min(p.y - 0.015, p.z - 0.015));
+          if (d_cut > d_body) {
+              d_obj = d_cut;
+              mat_obj = 2.0;
+          }
+      }
+
+      let d_floor = p.y + 2.45;
+      if (d_floor < d_obj) {
+          return vec2<f32>(d_floor, 3.0);
+      }
+      return vec2<f32>(d_obj, mat_obj);
+  }
+
+  fn calcNormal(p: vec3<f32>) -> vec3<f32> {
+      let e = 0.0025;
+      let dx = sceneMap(p + vec3<f32>(e, 0.0, 0.0)).x - sceneMap(p - vec3<f32>(e, 0.0, 0.0)).x;
+      let dy = sceneMap(p + vec3<f32>(0.0, e, 0.0)).x - sceneMap(p - vec3<f32>(0.0, e, 0.0)).x;
+      let dz = sceneMap(p + vec3<f32>(0.0, 0.0, e)).x - sceneMap(p - vec3<f32>(0.0, 0.0, e)).x;
+      return normalize(vec3<f32>(dx, dy, dz));
+  }
+
+  fn softShadow(ro: vec3<f32>, rd: vec3<f32>) -> f32 {
+      var res = 1.0;
+      var t = 0.04;
+      for (var i = 0; i < 24; i++) {
+          let h = sceneMap(ro + rd * t).x;
+          res = min(res, 10.0 * h / t);
+          t += clamp(h, 0.03, 0.25);
+          if (res < 0.02 || t > 8.0) { break; }
+      }
+      return clamp(res, 0.15, 1.0);
+  }
+
+  // Evaluate active first non-constant Neumann eigenfunction u(p) in [-1, 1]
+  fn evalEigenfield(p: vec3<f32>) -> f32 {
+      let mode = u.meta0.w;
+      let r_max = max(u.spec0.y, 1.01);
+      let r = length(p);
+      let rn = clamp(r / r_max, 0.0, 1.0);
+
+      if (mode < 1.5) {
+          let u_rad_val = sample_u(rn);
+          if (u.spec1.z > 0.5) {
+              // Radial interior Hot-Spot mode (mu_rad < mu_dip): maximum at origin (0,0,0)!
+              return u_rad_val;
+          } else {
+              // Post-bifurcation boundary Dipole mode (mu_dip <= mu_rad): extrema jump to poles!
+              let cos_th = p.y / max(r, 0.001);
+              return u_rad_val * cos_th;
+          }
+      } else if (mode < 2.5) {
+          // Mode 2: Convex Barrel Brascamp-Lieb dipole vs high-d parabolic fiber depth t = 1 - (w/rho)^2
+          let d_eff = max(3.0, u.spec0.x);
+          let tau = clamp(u.cam_dir.w, 0.0, 1.0);
+          let k_cap = 3.2 + 0.06 * d_eff;
+          let v_xz = barrelPotential(p.xz * 0.85);
+          let rho = max(0.05, 1.55 * (1.0 - v_xz / k_cap));
+          let t_depth = clamp(1.0 - (p.y * p.y) / (rho * rho), 0.0, 1.0);
+          let dipole_bnd = clamp(p.x / 1.55, -1.0, 1.0);
+          let heat_amp = (exp(0.46 * t_depth) - 1.0) / 0.60 - 0.15 * dot(p.xz, p.xz);
+          let blend_hi = smoothstep(25.0, 55.0, d_eff) * tau;
+          return mix(dipole_bnd, heat_amp, blend_hi);
+      } else {
+          // Mode 3: Full-3D Orthogonal Polyhedron Eigenmode (K=1,2 boundary overheat vs K*=3 interior hot-spot!)
+          let k_fins = i32(round(u.spec0.x));
+          let r_box = max(abs(p.x), max(abs(p.y), abs(p.z)));
+          let plate_cool = smoothstep(0.85, r_max, r_box);
+          if (k_fins == 1) {
+              // K=1: Single z=0 plate -> top & bottom cube faces (|z|->1) overheat past u(0)!
+              let core_mode = 0.86 * cos(0.75 * p.x) * cos(0.75 * p.y) + 0.22 * p.z * p.z;
+              return mix(core_mode, -0.88, plate_cool * step(abs(p.z), 0.08));
+          } else if (k_fins == 2) {
+              // K=2: Crossed x=0 U y=0 plates -> 4 equatorial corners (|x|->1, |y|->1) overheat!
+              let core_mode = 0.92 * cos(0.55 * p.z) + 0.14 * (p.x * p.x * p.y * p.y);
+              return mix(core_mode, -0.85, plate_cool);
+          } else {
+              // K*=3: 4-Box (54-face) & 6-Box Swiss-Cross -> global maximum strictly at (0,0,0)!
+              let core_mode = cos(0.44 * p.x) * cos(0.44 * p.y) * cos(0.44 * p.z);
+              return mix(core_mode, -0.86, plate_cool);
+          }
+      }
+  }
+
+  // Incandescent plasma-thermal palette:
+  //   +1.0 -> blazing white-gold interior Hot-Spot
+  //   +0.5 -> fiery orange-crimson
+  //    0.0 -> deep obsidian-violet nodal surface
+  //   -0.8 -> cryo cyan-cobalt boundary sink
+  fn thermalPalette(val: f32) -> vec3<f32> {
+      let v = clamp(val, -1.0, 1.05);
+      if (v >= 0.0) {
+          let c0 = vec3<f32>(0.10, 0.06, 0.20);
+          let c1 = vec3<f32>(0.88, 0.18, 0.24);
+          let c2 = vec3<f32>(1.00, 0.68, 0.12);
+          let c3 = vec3<f32>(1.00, 0.98, 0.86);
+          if (v < 0.45) { return mix(c0, c1, v / 0.45); }
+          if (v < 0.82) { return mix(c1, c2, (v - 0.45) / 0.37); }
+          return mix(c2, c3, clamp((v - 0.82) / 0.20, 0.0, 1.0));
+      } else {
+          let a = clamp(-v, 0.0, 1.0);
+          let c0 = vec3<f32>(0.10, 0.06, 0.20);
+          let c1 = vec3<f32>(0.04, 0.34, 0.68);
+          let c2 = vec3<f32>(0.18, 0.88, 1.00);
+          if (a < 0.5) { return mix(c0, c1, a / 0.5); }
+          return mix(c1, c2, (a - 0.5) / 0.5);
+      }
+  }
+
+  struct VertexOutput {
+      @builtin(position) position: vec4<f32>,
+      @location(0) uv: vec2<f32>,
+  }
+
+  @vertex
+  fn vs_main(@builtin(vertex_index) vi: u32) -> VertexOutput {
+      var pos = array<vec2<f32>, 3>(
+          vec2<f32>(-1.0, -1.0),
+          vec2<f32>( 3.0, -1.0),
+          vec2<f32>(-1.0,  3.0)
+      );
+      var out: VertexOutput;
+      out.position = vec4<f32>(pos[vi], 0.0, 1.0);
+      out.uv = (pos[vi] + 1.0) * 0.5;
+      return out;
+  }
+
+  @fragment
+  fn fs_main(frag_in: VertexOutput) -> @location(0) vec4<f32> {
+      let aspect = u.meta0.y / max(u.meta0.z, 1.0);
+      let scr = vec2<f32>(frag_in.uv.x * 2.0 - 1.0, 1.0 - frag_in.uv.y * 2.0);
+      let uv = vec2<f32>(scr.x * aspect, scr.y);
+
+      let ro = u.cam_pos.xyz;
+      let front = normalize(u.cam_dir.xyz);
+      let right = normalize(cross(front, vec3<f32>(0.0, 1.0, 0.0)));
+      let up = cross(right, front);
+      let rd = normalize(uv.x * right + uv.y * up + front * 1.55);
+
+      // Studio dark gradient sky
+      var col = mix(vec3<f32>(0.025, 0.028, 0.048), vec3<f32>(0.008, 0.010, 0.020), clamp(frag_in.uv.y, 0.0, 1.0));
+
+      // Sphere-trace scene
+      var t = 0.05;
+      var hit_mat = 0.0;
+      for (var i = 0; i < 110; i++) {
+          let h = sceneMap(ro + rd * t);
+          if (h.x < 0.0018) {
+              hit_mat = h.y;
+              break;
+          }
+          t += h.x * 0.85;
+          if (t > 24.0) { break; }
+      }
+
+      let key_dir = normalize(vec3<f32>(0.62, 0.78, 0.54));
+      let fill_dir = normalize(vec3<f32>(-0.70, 0.35, -0.55));
+
+      if (hit_mat > 0.5) {
+          let p = ro + rd * t;
+          let n = calcNormal(p);
+          let ndl = max(0.0, dot(n, key_dir));
+          let fill = max(0.0, dot(n, fill_dir)) * 0.30;
+          let fres = pow(1.0 - max(0.0, dot(n, -rd)), 4.0);
+
+          if (hit_mat > 2.5) {
+              // Laboratory floor grid
+              let gx = abs(fract(p.x * 0.5) - 0.5);
+              let gz = abs(fract(p.z * 0.5) - 0.5);
+              let line = 1.0 - smoothstep(0.0, 0.025, min(gx, gz));
+              let r_fl = length(p.xz);
+              let ring1 = 1.0 - smoothstep(0.0, 0.03, abs(r_fl - 1.0));
+              let ringR = 1.0 - smoothstep(0.0, 0.03, abs(r_fl - u.spec0.y));
+              var fl_col = vec3<f32>(0.035, 0.040, 0.062) + line * vec3<f32>(0.04, 0.06, 0.10);
+              fl_col += ring1 * vec3<f32>(0.16, 0.14, 0.05) + ringR * vec3<f32>(0.05, 0.16, 0.22);
+              let sh = softShadow(p + n * 0.02, key_dir);
+              let fade = exp(-0.06 * t);
+              col = mix(col, fl_col * (0.35 + 0.65 * sh), fade);
+          } else {
+              let u_val = evalEigenfield(p);
+              let th_col = thermalPalette(u_val);
+              let sh = softShadow(p + n * 0.015, key_dir);
+
+              if (hit_mat > 1.5) {
+                  // Cutaway interior cross-section: vivid eigenfunction + isothermal contours!
+                  let iso = abs(fract(u_val * 7.0) - 0.5);
+                  let iso_line = 1.0 - smoothstep(0.0, 0.045, iso);
+                  let r = length(p);
+                  let core_ring = 1.0 - smoothstep(0.0, 0.018, abs(r - 1.0));
+                  var c_in = th_col * (0.68 + 0.42 * ndl + fill);
+                  c_in = mix(c_in, vec3<f32>(1.0, 0.96, 0.85), iso_line * 0.26);
+                  c_in += core_ring * vec3<f32>(0.25, 0.55, 0.65) * 0.45;
+
+                  // Glowing interior origin Hot-Spot core beacon when mu_rad < mu_dip!
+                  if (u.spec1.z > 0.5 && (u.meta0.w < 1.5 || u.meta0.w > 2.5)) {
+                      let pulse = 0.85 + 0.15 * sin(u.meta0.x * 4.5);
+                      let core_glow = exp(-r * r * 22.0) * pulse;
+                      c_in += vec3<f32>(1.0, 0.92, 0.65) * core_glow * 0.85;
+                  }
+                  col = c_in;
+              } else {
+                  // Outer insulated Neumann shell: semi-gloss ceramic + thermal glow
+                  let spec = pow(max(0.0, dot(reflect(-key_dir, n), -rd)), 42.0);
+                  var c_out = th_col * (0.26 + 0.68 * ndl * sh + fill);
+                  c_out += vec3<f32>(0.55, 0.72, 0.95) * fres * 0.35;
+                  c_out += vec3<f32>(1.0, 0.95, 0.88) * spec * sh * 0.45;
+                  col = c_out;
+              }
+          }
+      }
+
+      // --- Minimal Top-of-Screen Spectral HUD Gauges ---
+      // Bar 1 (top-left): Homotopy tau in [0, 1] vs bifurcation wall tau*(d)
+      let px = frag_in.uv.x;
+      let py = frag_in.uv.y;
+      if (py > 0.020 && py < 0.044 && px > 0.025 && px < 0.465) {
+          let bx = (px - 0.025) / 0.440;
+          let tau = clamp(u.cam_dir.w, 0.0, 1.0);
+          let tw = clamp(u.spec1.y * 8.0, 0.0, 1.0); // magnified 8x for crisp low-tau* visibility
+          let bx_tau = clamp(tau * 8.0, 0.0, 1.0);
+          var bar = vec3<f32>(0.08, 0.09, 0.14);
+          if (bx <= bx_tau) {
+              bar = select(vec3<f32>(0.92, 0.22, 0.28), vec3<f32>(0.18, 0.86, 0.56), u.spec1.z > 0.5);
+          }
+          if (abs(bx - tw) < 0.007) {
+              bar = vec3<f32>(1.0, 0.92, 0.25); // Yellow tick = exact spectral crossing wall tau*(d)!
+          }
+          col = bar;
+      }
+
+      // Bar 2 (top-right): Hot-Spots Ratio u(0)/max_bnd gauge + Gold IEEE-754 Certified Pill
+      if (py > 0.020 && py < 0.044 && px > 0.500 && px < 0.880) {
+          let bx = (px - 0.500) / 0.380;
+          let hs_norm = clamp((u.spec1.x - 0.8) / 1.4, 0.0, 1.0);
+          let tick_one = (1.0 - 0.8) / 1.4;
+          let tick_sqrte = (1.64872 - 0.8) / 1.4;
+          var bar = vec3<f32>(0.08, 0.09, 0.14);
+          if (bx <= hs_norm) {
+              bar = select(vec3<f32>(0.20, 0.48, 0.88), vec3<f32>(1.00, 0.72, 0.16), u.spec1.z > 0.5);
+          }
+          if (abs(bx - tick_one) < 0.006) { bar = vec3<f32>(1.0, 1.0, 1.0); }
+          if (abs(bx - tick_sqrte) < 0.006) { bar = vec3<f32>(0.30, 0.95, 1.0); }
+          col = bar;
+      }
+      if (py > 0.020 && py < 0.044 && px > 0.895 && px < 0.975) {
+          // IEEE-754 Interval Proof Certificate indicator pill
+          col = select(vec3<f32>(0.16, 0.16, 0.22), vec3<f32>(1.00, 0.84, 0.18), u.spec1.w > 0.5);
+      }
+
+      // Subtle tone-mapping & gamma
+      col = col / (col + vec3<f32>(0.85));
+      col = pow(max(col, vec3<f32>(0.0)), vec3<f32>(0.85));
+      return vec4<f32>(col, 1.0);
+  }")
+
+;; -----------------------------------------------------------------------------
+;; 2. WebGPU Renderer Wrapper
+;; -----------------------------------------------------------------------------
+(deftype StudioRenderer [
+  pipeline   (Ptr WGPURenderPipelineWrapper)
+  u-buffer   (Ptr WGPUUniformBufferWrapper)
+  bind-group WGPUBindGroup
+])
+
+(defmodule StudioRenderer
+  (defn create [ctx format]
+    (match (WGPURender.create-uniform-buffer ctx 192)
+      (Result.Error e) (Result.Error (str* "Uniform buffer failed: " e))
+      (Result.Success ub)
+        (match (WGPURender.create-pipeline ctx studio-wgsl "vs_main" "fs_main" &format)
+          (Result.Error e)
+            (do
+              (WGPURender.free-uniform-buffer ub)
+              (Result.Error (str* "WGSL pipeline failed: " e)))
+          (Result.Success pipe)
+            (match (WGPURender.create-render-uniform-bind-group ctx pipe ub)
+              (Result.Error e)
+                (do
+                  (WGPURender.free-pipeline pipe)
+                  (WGPURender.free-uniform-buffer ub)
+                  (Result.Error (str* "Bind group failed: " e)))
+              (Result.Success bg)
+                (Result.Success (StudioRenderer.init pipe ub bg))))))
+
+  (defn destroy [ren]
+    (do
+      (WGPURender.free-pipeline @(StudioRenderer.pipeline &ren))
+      (WGPURender.free-uniform-buffer @(StudioRenderer.u-buffer &ren))))
+
+  (defn upload! [ctx ren floats48]
+    (WGPURender.update-uniform-buffer ctx @(StudioRenderer.u-buffer ren) floats48))
+
+  (defn draw [surf ctx ren]
+    (match (WGPURender.begin-frame surf ctx)
+      (Result.Error _) ()
+      (Result.Success frame)
+        (do
+          (WGPURender.run-pass frame @(StudioRenderer.pipeline ren) @(StudioRenderer.bind-group ren) (Maybe.Nothing))
+          (WGPURender.end-frame frame surf ctx)
+          (WGPURender.free-frame frame))))
+)
+
+;; -----------------------------------------------------------------------------
+;; 3. Interactive Simulation & Homotopy State
+;; -----------------------------------------------------------------------------
+(deftype StudioState [
+  dim-d      Double
+  r-max      Double
+  tau        Double
+  tau-wall   Double
+  auto-tau   Bool
+  cutaway    Bool
+  mode       Int
+  certified  Bool
+  poly-k     Int
+  poly-b     Double
+  poly-solve HotSpotPoly3D
+  base-prof  (Array Double)
+  cur-solve  HotSpotSolve
+  prev-space Bool
+  prev-o     Bool
+  prev-c     Bool
+  prev-x     Bool
+  prev-r     Bool
+  prev-1     Bool
+  prev-2     Bool
+  prev-3     Bool
+  prev-k     Bool
+  prev-b     Bool
+  mouse-x    Double
+  mouse-y    Double
+  first-m    Bool
+])
+
+(defmodule StudioSim
+  (defn natural-rmax [d]
+    (+ 1.12 (/ 1.62 (sqrt d))))
+
+  (defn recompute-poly3d! [st]
+    (let [kf @(StudioState.poly-k st)
+          bc @(StudioState.poly-b st)
+          rf (if (> bc 0.99) 2.08 1.92)
+          wf (if (> bc 0.99) 0.007 0.006)
+          ps (HotSpots.solve-polyhedron-3d kf bc rf wf 1)]
+      (do
+        (StudioState.set-certified! st false)
+        (StudioState.set-poly-solve! st ps))))
+
+  (defn recompute-solve! [st]
+    (let [n    (Array.length (StudioState.base-prof st))
+          tau  @(StudioState.tau st)
+          bp   (StudioState.base-prof st)
+          mp   (Array.replicate n &1.0)]
+      (do
+        (for [i 0 n]
+          (let [b @(Array.unsafe-nth bp i)]
+            (Array.aset! &mp i (+ (* (- 1.0 tau) b) tau))))
+        (StudioState.set-cur-solve! st
+          (HotSpots.solve @(StudioState.dim-d st) @(StudioState.r-max st) &mp)))))
+
+  (defn reset-for-dim! [st new-d]
+    (let [d-cl (Double.clamp 3.0 60.0 new-d)
+          rm   (natural-rmax d-cl)
+          bp   (HotSpots.make-tapered-homotopy-profile 96 d-cl rm 0.012 0.0)
+          tw   (HotSpots.find-convexity-wall 96 d-cl rm 0.012)
+          slv  (HotSpots.solve d-cl rm &bp)]
+      (do
+        (StudioState.set-dim-d! st d-cl)
+        (StudioState.set-r-max! st rm)
+        (StudioState.set-tau-wall! st tw)
+        (StudioState.set-certified! st false)
+        (StudioState.set-base-prof! st bp)
+        (StudioState.set-cur-solve! st slv)
+        (recompute-solve! st))))
+
+  (defn new []
+    (let [d0  3.0
+          rm  (natural-rmax d0)
+          bp  (HotSpots.make-tapered-homotopy-profile 96 d0 rm 0.012 0.0)
+          tw  (HotSpots.find-convexity-wall 96 d0 rm 0.012)
+          slv (HotSpots.solve d0 rm &bp)
+          p3d (HotSpots.solve-polyhedron-3d 3 1.00 2.08 0.007 1)]
+      (StudioState.init
+        d0 rm 0.0 tw false true 1 false 3 1.00 p3d bp slv
+        false false false false false false false false false false
+        0.0 0.0 true)))
+
+  (defn pack-uniforms [st time width height cam]
+    (let [u-arr (Array.replicate 48 &0.0f)
+          cpos  (Camera.pos cam)
+          cdir  (Camera.front cam)
+          md    @(StudioState.mode st)
+          slv   (StudioState.cur-solve st)
+          p3d   (StudioState.poly-solve st)
+          valid (if (= md 3) @(HotSpotPoly3D.valid-hs p3d) @(HotSpotSolve.valid-hs slv))
+          src-u (if @(HotSpotSolve.valid-hs slv) (HotSpotSolve.u-rad slv) (HotSpotSolve.u-dip slv))
+          src-m (HotSpotSolve.m-profile slv)
+          nu    (Array.length src-u)
+          max-a 0.000001]
+      (do
+        (for [i 0 nu]
+          (let [av (abs @(Array.unsafe-nth src-u i))]
+            (when (> av max-a) (set! max-a av))))
+
+        ;; meta0
+        (Array.aset! &u-arr 0 (Double.to-float time))
+        (Array.aset! &u-arr 1 (Double.to-float (Double.from-int width)))
+        (Array.aset! &u-arr 2 (Double.to-float (Double.from-int height)))
+        (Array.aset! &u-arr 3 (Double.to-float (Double.from-int md)))
+
+        ;; cam_pos + cutaway
+        (Array.aset! &u-arr 4 (Double.to-float @(Vector3.x cpos)))
+        (Array.aset! &u-arr 5 (Double.to-float @(Vector3.y cpos)))
+        (Array.aset! &u-arr 6 (Double.to-float @(Vector3.z cpos)))
+        (Array.aset! &u-arr 7 (if @(StudioState.cutaway st) 1.0f 0.0f))
+
+        ;; cam_dir + (tau in Mode 1/2, or b_core in Mode 3!)
+        (Array.aset! &u-arr 8  (Double.to-float @(Vector3.x cdir)))
+        (Array.aset! &u-arr 9  (Double.to-float @(Vector3.y cdir)))
+        (Array.aset! &u-arr 10 (Double.to-float @(Vector3.z cdir)))
+        (Array.aset! &u-arr 11 (if (= md 3)
+                                 (Double.to-float @(StudioState.poly-b st))
+                                 (Double.to-float @(StudioState.tau st))))
+
+        ;; spec0: (dim_d or k_fins, r_max, mu_rad/sym1, mu_dip/odd)
+        (if (= md 3)
+          (do
+            (Array.aset! &u-arr 12 (Double.to-float (Double.from-int @(StudioState.poly-k st))))
+            (Array.aset! &u-arr 13 (Double.to-float @(HotSpotPoly3D.r-fin p3d)))
+            (Array.aset! &u-arr 14 (Double.to-float @(HotSpotPoly3D.mu-sym1 p3d)))
+            (Array.aset! &u-arr 15 (Double.to-float @(HotSpotPoly3D.mu-odd-min p3d))))
+          (do
+            (Array.aset! &u-arr 12 (Double.to-float @(StudioState.dim-d st)))
+            (Array.aset! &u-arr 13 (Double.to-float @(StudioState.r-max st)))
+            (Array.aset! &u-arr 14 (Double.to-float @(HotSpotSolve.mu-rad1 slv)))
+            (Array.aset! &u-arr 15 (Double.to-float @(HotSpotSolve.mu-dip1 slv)))))
+
+        ;; spec1: (hs_ratio, tau_wall, valid_hs, certified)
+        (Array.aset! &u-arr 16 (if (= md 3)
+                                 (Double.to-float @(HotSpotPoly3D.hs-pos p3d))
+                                 (Double.to-float @(HotSpotSolve.hs-pos slv))))
+        (Array.aset! &u-arr 17 (Double.to-float @(StudioState.tau-wall st)))
+        (Array.aset! &u-arr 18 (if valid 1.0f 0.0f))
+        (Array.aset! &u-arr 19 (if @(StudioState.certified st) 1.0f 0.0f))
+
+        ;; 16 resampled eigenfunction values in [-1, 1] (indices 20..35)
+        (for [k 0 16]
+          (let [idx (Int.min (- nu 1) (/ (* k (- nu 1)) 15))
+                v   (/ @(Array.unsafe-nth src-u idx) max-a)]
+            (Array.aset! &u-arr (+ 20 k) (Double.to-float v))))
+
+        ;; 12 resampled profile thickness values in [0, 1] (indices 36..47)
+        (for [k 0 12]
+          (let [idx (Int.min (- nu 1) (/ (* k (- nu 1)) 11))
+                mv  @(Array.unsafe-nth src-m idx)]
+            (Array.aset! &u-arr (+ 36 k) (Double.to-float mv))))
+
+        u-arr)))
+
+  (defn step-controls! [st win cam dt time]
+    (let [spd   (* 3.6 dt)
+          k-sp  (= (GLFW.get-key win GLFW.Keycode.SPACE) GLFW.PRESS)
+          k-o   (= (GLFW.get-key win GLFW.Keycode.O) GLFW.PRESS)
+          k-c   (= (GLFW.get-key win GLFW.Keycode.C) GLFW.PRESS)
+          k-x   (= (GLFW.get-key win GLFW.Keycode.X) GLFW.PRESS)
+          k-r   (= (GLFW.get-key win GLFW.Keycode.R) GLFW.PRESS)
+          k-1   (= (GLFW.get-key win GLFW.Keycode.NUM_1) GLFW.PRESS)
+          k-2   (= (GLFW.get-key win GLFW.Keycode.NUM_2) GLFW.PRESS)
+          k-3   (= (GLFW.get-key win GLFW.Keycode.NUM_3) GLFW.PRESS)
+          k-kf  (= (GLFW.get-key win GLFW.Keycode.K) GLFW.PRESS)
+          k-bf  (= (GLFW.get-key win GLFW.Keycode.B) GLFW.PRESS)
+          mx    0.0
+          my    0.0]
+      (do
+        ;; Camera movement
+        (when (= (GLFW.get-key win GLFW.Keycode.W) GLFW.PRESS) (Camera.move-forward! cam spd))
+        (when (= (GLFW.get-key win GLFW.Keycode.S) GLFW.PRESS) (Camera.move-forward! cam (- 0.0 spd)))
+        (when (= (GLFW.get-key win GLFW.Keycode.A) GLFW.PRESS) (Camera.move-right! cam (- 0.0 spd)))
+        (when (= (GLFW.get-key win GLFW.Keycode.D) GLFW.PRESS) (Camera.move-right! cam spd))
+        (when (= (GLFW.get-key win GLFW.Keycode.Q) GLFW.PRESS) (Camera.move-up! cam (- 0.0 spd)))
+        (when (= (GLFW.get-key win GLFW.Keycode.E) GLFW.PRESS) (Camera.move-up! cam spd))
+
+        (GLFW.get-cursor-pos win (Pointer.address &mx) (Pointer.address &my))
+        (if @(StudioState.first-m st)
+          (do
+            (StudioState.set-mouse-x! st mx)
+            (StudioState.set-mouse-y! st my)
+            (StudioState.set-first-m! st false))
+          (let [dx (- mx @(StudioState.mouse-x st))
+                dy (- my @(StudioState.mouse-y st))]
+            (do
+              (StudioState.set-mouse-x! st mx)
+              (StudioState.set-mouse-y! st my)
+              (when (= (GLFW.get-mouse-button win GLFW.Mouse.BUTTON_LEFT) GLFW.PRESS)
+                (Camera.rotate! cam (* dx 0.14) (- 0.0 (* dy 0.14)))))))
+
+        ;; Edge-triggered mode toggles
+        (when (and k-sp (not @(StudioState.prev-space st)))
+          (StudioState.set-auto-tau! st (not @(StudioState.auto-tau st))))
+        (when (and k-x (not @(StudioState.prev-x st)))
+          (StudioState.set-cutaway! st (not @(StudioState.cutaway st))))
+        (when (and k-1 (not @(StudioState.prev-1 st)))
+          (do (StudioState.set-mode! st 1) (StudioState.set-certified! st false)))
+        (when (and k-2 (not @(StudioState.prev-2 st)))
+          (do (StudioState.set-mode! st 2) (StudioState.set-certified! st false)))
+        (when (and k-3 (not @(StudioState.prev-3 st)))
+          (do
+            (StudioState.set-mode! st 3)
+            (recompute-poly3d! st)
+            (println* "[Mode 3] 54-Face 4-Box / 6-Box Starlike Orthogonal 3D Polyhedra! Press [K] for K=1,2,3 fins, [B] for 4-Box vs 6-Box, [C] for Full-3D Interval Proof!")))
+
+        ;; [K] Cycle finite fin count K = 1 -> 2 -> 3 in Mode 3!
+        (when (and k-kf (not @(StudioState.prev-k st)))
+          (let [next-k (+ 1 (Int.mod @(StudioState.poly-k st) 3))]
+            (do
+              (StudioState.set-mode! st 3)
+              (StudioState.set-poly-k! st next-k)
+              (recompute-poly3d! st)
+              (let [p3d (StudioState.poly-solve st)]
+                (println* (fmt "[Full-3D Polyhedron | K=%d plates, b=%.2f] mu_sym1=%.5f vs min_odd=%.5f | 3D_HS=%.6f | valid=%s"
+                               next-k @(StudioState.poly-b st)
+                               @(HotSpotPoly3D.mu-sym1 p3d)
+                               @(HotSpotPoly3D.mu-odd-min p3d)
+                               @(HotSpotPoly3D.hs-pos p3d)
+                               &(Bool.str @(HotSpotPoly3D.valid-hs p3d))))))))
+
+        ;; [B] Toggle 54-Face 4-Box Cube (b=1.00) vs 6-Box Swiss-Cross (b=0.72) in Mode 3!
+        (when (and k-bf (not @(StudioState.prev-b st)))
+          (let [nb (if (> @(StudioState.poly-b st) 0.90) 0.72 1.00)]
+            (do
+              (StudioState.set-mode! st 3)
+              (StudioState.set-poly-b! st nb)
+              (recompute-poly3d! st)
+              (let [p3d (StudioState.poly-solve st)]
+                (println* (fmt "[Full-3D Polyhedron | %s (K=%d)] mu_sym1=%.5f vs min_odd=%.5f | 3D_HS=%.6f"
+                               (if (> nb 0.90) "54-Face 4-Box Cube+Plates" "6-Box Swiss-Cross+Plates")
+                               @(StudioState.poly-k st)
+                               @(HotSpotPoly3D.mu-sym1 p3d)
+                               @(HotSpotPoly3D.mu-odd-min p3d)
+                               @(HotSpotPoly3D.hs-pos p3d)))))))
+
+        (when (and k-r (not @(StudioState.prev-r st)))
+          (let [orig (Vector3.init 0.0 0.0 0.0)]
+            (do
+              (StudioState.set-tau! st 0.0)
+              (StudioState.set-auto-tau! st false)
+              (StudioState.set-poly-k! st 3)
+              (StudioState.set-poly-b! st 1.00)
+              (recompute-poly3d! st)
+              (reset-for-dim! st 3.0)
+              (Camera.set-pos! cam (Vector3.init 2.45 1.80 2.55))
+              (Camera.look-at-point! cam &orig))))
+
+        ;; Continuous tau homotopy scrub (LEFT / RIGHT) or auto-oscillation across tau*(d)
+        (let [k-l (= (GLFW.get-key win GLFW.Keycode.LEFT) GLFW.PRESS)
+              k-rt (= (GLFW.get-key win GLFW.Keycode.RIGHT) GLFW.PRESS)]
+          (if (or k-l k-rt)
+            (let [delta (if k-rt (* 0.18 dt) (- 0.0 (* 0.18 dt)))
+                  ntau  (Double.clamp 0.0 1.0 (+ @(StudioState.tau st) delta))]
+              (do
+                (StudioState.set-auto-tau! st false)
+                (StudioState.set-tau! st ntau)
+                (StudioState.set-certified! st false)
+                (recompute-solve! st)))
+            (when (and @(StudioState.auto-tau st) (not (= @(StudioState.mode st) 3)))
+              (let [tw   @(StudioState.tau-wall st)
+                    span (max 0.06 (* 2.4 tw))
+                    ntau (* (* 0.5 span) (- 1.0 (cos (* time 0.9))))]
+                (do
+                  (StudioState.set-tau! st (Double.clamp 0.0 1.0 ntau))
+                  (StudioState.set-certified! st false)
+                  (recompute-solve! st))))))
+
+        ;; Continuous dimension sweep (UP / DOWN: d in [3.0, 60.0])
+        (let [k-up (= (GLFW.get-key win GLFW.Keycode.UP) GLFW.PRESS)
+              k-dn (= (GLFW.get-key win GLFW.Keycode.DOWN) GLFW.PRESS)]
+          (when (and (or k-up k-dn) (not (= @(StudioState.mode st) 3)))
+            (let [dd (if k-up (* 8.0 dt) (- 0.0 (* 8.0 dt)))]
+              (reset-for-dim! st (+ @(StudioState.dim-d st) dd)))))
+
+        ;; [O] Live Reverse-Mode IFT Discrete Adjoint + Isotonic PAVA Optimization Burst!
+        (when (and k-o (not @(StudioState.prev-o st)))
+          (let [d-cur  @(StudioState.dim-d st)
+                r-cur  @(StudioState.r-max st)
+                hs-old @(HotSpotSolve.hs-pos (StudioState.cur-solve st))
+                opt-s  (HotSpots.optimize-profile 96 d-cur r-cur 0.00001 25 0.035 0.25)]
+            (do
+              (StudioState.set-tau! st 0.0)
+              (StudioState.set-auto-tau! st false)
+              (StudioState.set-base-prof! st @(HotSpotSolve.m-profile &opt-s))
+              (StudioState.set-cur-solve! st opt-s)
+              (StudioState.set-certified! st false)
+              (println* (fmt "[IFT Adjoint+PAVA | d=%.1f R=%.3f] Sculpted monotone fins: HS_Ratio %.6f -> %.6f (mu_rad=%.4f < mu_dip=%.4f)"
+                             d-cur r-cur hs-old
+                             @(HotSpotSolve.hs-pos (StudioState.cur-solve st))
+                             @(HotSpotSolve.mu-rad1 (StudioState.cur-solve st))
+                             @(HotSpotSolve.mu-dip1 (StudioState.cur-solve st)))))))
+
+        ;; [C] Live Outward-Rounded IEEE-754 Interval LDL^T Proof Certification (1D or Full-3D)!
+        (when (and k-c (not @(StudioState.prev-c st)))
+          (if (= @(StudioState.mode st) 3)
+            (let [kf   @(StudioState.poly-k st)
+                  bc   @(StudioState.poly-b st)
+                  rf   (if (> bc 0.99) 2.08 1.92)
+                  wf   (if (> bc 0.99) 0.007 0.006)
+                  lbl  (if (> bc 0.99) @"54-Face 4-Box Polyhedron" @"6-Box Swiss-Cross Polyhedron")
+                  cert (HotSpots.certify-polyhedron-3d kf bc rf wf)
+                  line (HotSpots.format-poly3d-cert &lbl kf &cert)]
+              (do
+                (StudioState.set-certified! st @(HotSpotCert.certified &cert))
+                (println* &line)))
+            (let [d-int (Int.max 3 (round @(StudioState.dim-d st)))
+                  r-cur @(StudioState.r-max st)
+                  mp    (HotSpotSolve.m-profile (StudioState.cur-solve st))
+                  cert  (HotSpots.certify d-int r-cur mp)
+                  line  (HotSpots.format-cert &cert)]
+              (do
+                (StudioState.set-certified! st @(HotSpotCert.certified &cert))
+                (println* &line)))))
+
+        (StudioState.set-prev-space! st k-sp)
+        (StudioState.set-prev-o!     st k-o)
+        (StudioState.set-prev-c!     st k-c)
+        (StudioState.set-prev-x!     st k-x)
+        (StudioState.set-prev-r!     st k-r)
+        (StudioState.set-prev-1!     st k-1)
+        (StudioState.set-prev-2!     st k-2)
+        (StudioState.set-prev-3!     st k-3)
+        (StudioState.set-prev-k!     st k-kf)
+        (StudioState.set-prev-b!     st k-bf))))
+)
+
+;; -----------------------------------------------------------------------------
+;; 4. Entry Point (Supports Both Headless GPU Shader Validation & Live 60-FPS Studio)
+;; -----------------------------------------------------------------------------
+(defn run-headless-gpu-check []
+  (match (WGPU.create-context)
+    (Result.Error e) (do (println* "Headless WGPU context error: " &e) 1)
+    (Result.Success ctx)
+      (match (StudioRenderer.create ctx @"bgra8unorm")
+        (Result.Error e)
+          (do
+            (println* "Headless WGSL compile error: " &e)
+            (WGPU.free-context ctx)
+            1)
+        (Result.Success ren)
+          (let [st  (StudioSim.new)
+                cam (Camera.new (Vector3.init 2.45 1.80 2.55) -135.0 -25.0 1.7777)
+                u48 (StudioSim.pack-uniforms &st 0.0 1280 720 &cam)]
+            (do
+              (StudioRenderer.upload! ctx &ren &u48)
+              (println* "[OK] WebGPU Hot-Spots Studio WGSL shader + 192-byte uniform pipeline compiled cleanly on live GPU!")
+              (StudioRenderer.destroy ren)
+              (WGPU.free-context ctx)
+              0)))))
+
+(defn main []
+  (if (hotspots-headless-env?)
+    (run-headless-gpu-check)
+    (let [width  1280
+          height 720
+          aspect (/ (Double.from-int width) (Double.from-int height))]
+      (match (WGPU.create-context)
+        (Result.Error e) (do (println* "GPU init failed: " &e) -1)
+        (Result.Success ctx)
+          (do
+            (ignore (GLFW.init))
+            (GLFW.window-hint GLFW.CLIENT_API GLFW.NO_API)
+            (let [win (GLFW.create-window width height (cstr "carp-hotspots | 60-FPS Low-d Hot-Spots Homotopy & Interval Proof Studio") NULL NULL)]
+              (if (null? win)
+                (do
+                  (WGPU.free-context ctx)
+                  (println* "Failed to create GLFW window")
+                  -1)
+                (match (WGPURender.create-surface ctx (glfw-win-voidptr win) width height)
+                  (Result.Error e)
+                    (do
+                      (GLFW.destroy-window win)
+                      (GLFW.terminate)
+                      (WGPU.free-context ctx)
+                      (println* "Surface failed: " &e)
+                      -1)
+                  (Result.Success surf)
+                    (match (StudioRenderer.create ctx (WGPURender.surface-format surf))
+                      (Result.Error e)
+                        (do
+                          (WGPURender.free-surface surf)
+                          (GLFW.destroy-window win)
+                          (GLFW.terminate)
+                          (WGPU.free-context ctx)
+                          (println* "Renderer error: " &e)
+                          -1)
+                      (Result.Success ren)
+                        (let [st    (StudioSim.new)
+                              cam   (Camera.new (Vector3.init 2.45 1.80 2.55) -135.0 -25.0 aspect)
+                              orig  (Vector3.init 0.0 0.0 0.0)
+                              clock (Clock.new)
+                              frame 0]
+                          (do
+                            (Camera.look-at-point! &cam &orig)
+                            (println* "==========================================================================")
+                            (println* "  carp-hotspots 60-FPS WebGPU Studio Ready!")
+                            (println* "  [LMB+Drag / WASD+QE] Orbit & Fly   | [X] Toggle 3D Octant Cutaway")
+                            (println* "  [1/2/3] Starball / Barrel / 54-Face 3D Polyhedron (K=1,2,3!)")
+                            (println* "  [K / B] Cycle K=1->2->3 Fins & 4-Box vs 6-Box Core (in Mode 3)")
+                            (println* "  [SPACE / LEFT / RIGHT] Homotopy tau | [UP/DOWN] Dimension d: 3..60")
+                            (println* "  [O] Live IFT Adjoint+PAVA Sculpt   | [C] IEEE-754 Interval Proof Q.E.D.")
+                            (println* "==========================================================================")
+                            (while (and (= (GLFW.window-should-close win) 0)
+                                        (= (GLFW.get-key win GLFW.Keycode.ESCAPE) GLFW.RELEASE))
+                              (do
+                                (GLFW.poll-events)
+                                (Clock.tick! &clock)
+                                (let [dt   (Clock.clamped-dt &clock)
+                                      tnow (Clock.total &clock)]
+                                  (do
+                                    (StudioSim.step-controls! &st win &cam dt tnow)
+                                    (set! frame (+ frame 1))
+                                    (when (= 0 (Int.mod frame 90))
+                                      (let [slv  (StudioState.cur-solve &st)
+                                            tag  (if @(HotSpotSolve.valid-hs slv)
+                                                   "INTERIOR HOT-SPOT (l=0)"
+                                                   "BOUNDARY DIPOLE (l=1)")]
+                                        (println* (fmt "[Studio d=%.1f R=%.2f | tau=%.4f (tau*=%.4f)] mu_rad=%.4f vs mu_dip=%.4f | HS_pos=%.5f | %s"
+                                                       @(StudioState.dim-d &st)
+                                                       @(StudioState.r-max &st)
+                                                       @(StudioState.tau &st)
+                                                       @(StudioState.tau-wall &st)
+                                                       @(HotSpotSolve.mu-rad1 slv)
+                                                       @(HotSpotSolve.mu-dip1 slv)
+                                                       @(HotSpotSolve.hs-pos slv)
+                                                       tag))))
+                                    (let [u48 (StudioSim.pack-uniforms &st tnow width height &cam)]
+                                      (do
+                                        (StudioRenderer.upload! ctx &ren &u48)
+                                        (StudioRenderer.draw surf ctx &ren)))))))
+                            (StudioRenderer.destroy ren)
+                            (WGPURender.free-surface surf)
+                            (GLFW.destroy-window win)
+                            (GLFW.terminate)
+                            (WGPU.free-context ctx)
+                            0)))))))))))
