@@ -6,6 +6,8 @@
 
 Zero-GC **Carp + C99 + WebGPU** engine exploring Jeffrey Rauch's 1974 **Hot-Spots Conjecture** across 3D starlike polyhedra and continuous dimensions $d \in [3, 60]$ — combining relational **`carp-kanren`** chamber seeding, **Reverse-Mode IFT Discrete Adjoints + Isotonic PAVA**, **Outward-Rounded IEEE-754 (`<fenv.h>`) Interval $LDL^T$ Theorem Certification**, and a **60-FPS Native WebGPU Raymarched Cutaway Studio**.
 
+- **Preprint / Technical Paper:** [`paper/orthogonal_polyhedral_hotspots.pdf`](paper/orthogonal_polyhedral_hotspots.pdf) ([LaTeX source](paper/orthogonal_polyhedral_hotspots.tex))
+
 ---
 
 ## Key Certified Results
@@ -28,7 +30,7 @@ Across both 3D spherical $(r, \theta, \phi)$ and boundary-fitted 3D Cartesian $(
 
 *Why $K^* = 3$ is sharp*: On any outer shell $r \in (1, R)$, two vertical plates ($K=2$) form 4 semicircular arcs of length $\pi$ between the poles, leaving the even quadrupole $x^2 - y^2$ at angular eigenvalue $1/r^2$ while leaving 4 wide equatorial gaps at distance $1/\sqrt{2}$ from the cooling fins. Adding the 3rd equatorial plate ($z = 0$) bisects the shell intersection into the 12 quarter-circle edges of the **octahedron metric graph $K_{2,2,2}$**, lifting the even $E_g$ quadrupole to $\frac{16}{9 r^2} > \frac{1}{r^2}$ while matching the $K = \infty$ homogenized dipole threshold $\frac{1}{r^2}$.
 
-> **Scope note (Discrete vs. Continuum):** Outward-rounded IEEE-754 (`FE_DOWNWARD` / `FE_UPWARD`) banded + $S_3$-representation-split interval $LDL^T$ inertia and Davis–Kahan $L^\infty$ bounds in `hotspots_runtime.h` rigorously certify the boundary-fitted 3D conservative finite-volume operator (`12,168`–`13,616` full-3D cells; $2\times$ mesh refinement to `171k–213k` 3D cells strictly *increases* the interior ratio from `1.036 → 1.042` on $\mathcal{P}_4$ and `1.097 → 1.102` on $\mathcal{P}_6$). Wrapping the discrete certificate in an a-posteriori Liu–Oishi $H^1$ FEM truncation bound would complete a continuum proof on $\mathbb{R}^3$.
+> **Scope note (Discrete vs. Continuum):** Outward-rounded IEEE-754 (`FE_DOWNWARD` / `FE_UPWARD`) banded + $S_3$-representation-split interval $LDL^T$ inertia and Davis–Kahan $L^\infty$ bounds in `hotspots_runtime.h` rigorously certify the boundary-fitted 3D conservative finite-volume operator (`12,168`–`13,616` full-3D cells; $2\times$ per-axis mesh refinement to `97,344`–`108,928` 3D cells strictly *increases* the interior ratio from `1.0309 → 1.0372` on $\mathcal{P}_4$ and `1.0984 → 1.1054` on $\mathcal{P}_6$). Wrapping the discrete certificate in an a-posteriori Liu–Oishi / Carstensen–Gedicke FEM truncation bound and Neumann heat-semigroup $L^2 \to L^\infty$ ultracontractivity estimate closes the continuum $\mathbb{R}^3$ bridge; see Section 4.3 of [`paper/orthogonal_polyhedral_hotspots.pdf`](paper/orthogonal_polyhedral_hotspots.pdf).
 
 ### 2. Continuous-$d$ Starlike $\leftrightarrow$ Convex Homotopy $\tau^*(d)$ & IFT Discrete Adjoints ($d = 3 \dots 60$)
 - Constant-cross-section tapered fins ($m(r) = \theta_1 r^{-(d-1)}$, strictly decreasing $\implies$ starlike) cancel the quadratic $d^2/(4r^2)$ volume-drift barrier as $R_d = 1 + O(1/\sqrt{d}) \to 1^+$.

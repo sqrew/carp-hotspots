@@ -30,11 +30,12 @@
         (kanren-fact! &kb (fin-group hyperoct-d     24 4))
 
         ;; Exact 3D orthogonal polyhedron chamber rule encoding sharp K* = 3 fin threshold!
-        ;; Prunes single-1 (K=1) and crossed-2 (K=2), admitting ONLY K >= 3 orthogonal box unions:
-        (kanren-fact! &kb (box-core-family poly-2box-saturn      1 1.00 18))
-        (kanren-fact! &kb (box-core-family poly-3box-crossed     2 1.00 34))
+        ;; Prunes single-1 (K=1) and crossed-2 (K=2), admitting ONLY K >= 3 orthogonal box unions
+        ;; (with exact maximal coplanar face counts 16, 30, 54, and 102 from Lemma 1):
+        (kanren-fact! &kb (box-core-family poly-2box-saturn      1 1.00 16))
+        (kanren-fact! &kb (box-core-family poly-3box-crossed     2 1.00 30))
         (kanren-fact! &kb (box-core-family poly-4box-54face      3 1.00 54))
-        (kanren-fact! &kb (box-core-family poly-6box-swisscross  3 0.72 78))
+        (kanren-fact! &kb (box-core-family poly-6box-swisscross  3 0.72 102))
 
         (kanren-rule! &kb (polyhedron-3d-witness ?family ?kfins ?faces ?r-param ?w-param) :-
           (box-core-family ?family ?kfins ?bcore ?faces)

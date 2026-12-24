@@ -1,0 +1,511 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1.05in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\graphicspath{{./}{../assets/}}
+\usepackage{tikz}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\renewcommand{\labelitemi}{\raisebox{0.12ex}{\footnotesize$\bullet$}}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{corollary}{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\Sph}{\mathbb{S}}
+\newcommand{\Spec}{\operatorname{Spec}}
+
+\title{\textbf{Sharp Three-Plate Threshold and Explicit Starlike Orthogonal Polyhedra for the 3D Hot-Spots Conjecture}}
+\author{Nicholas Manson\\[3pt]
+{\small \texttt{nicholaspmanson@gmail.com} $\cdot$ \url{https://github.com/sqrew/carp-hotspots}}}
+\date{December 24, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Jeffrey Rauch's 1974 hot-spots conjecture asserts that every first non-constant Neumann eigenfunction of the Laplacian on a bounded domain attains its global extrema on the boundary. Recently, Atar and Burdzy disproved the conjecture for starlike domains in $\R^3$ asymptotically by attaching an increasingly dense family of infinitely thin circular disks ($K \to \infty$) to the unit ball via homogenization. In this paper we investigate finite, flat-faced, axis-aligned orthogonal polyhedra formed by taking the union of an origin-centered core and $K$ orthogonal coordinate-plane square plates of outer half-width $R > 1$ and finite half-thickness $w > 0$: specifically, the $54$-face four-box polyhedron $\mathcal{P}_4(R,w) = [-1,1]^3 \cup \bigcup_{j=1}^3 \Pi_j(R,w)$ and the $102$-face six-box Swiss-Cross polyhedron $\mathcal{P}_6(b,R,w)$ obtained by trimming the eight cube corners.
+
+First, we compute the exact Kirchhoff quantum-graph spectrum of the spherical fin cross-sections $\Gamma_K = \Sph^2 \cap \bigcup_{j=1}^K \{x_j = 0\}$ for $K \in \{1,2,3\}$. We prove that $K = 2$ crossed plates exhibit an exact dipole--quadrupole degeneracy $\nu_{\mathrm{sym},1}(\Gamma_2) = \nu_{\mathrm{odd},1}(\Gamma_2) = 1$, whereas adding a third orthogonal plate ($K^* = 3$, yielding the $12$-edge octahedron metric graph $K_{2,2,2}$) opens an exact angular spectral gap $\nu_{\mathrm{odd},1}(\Gamma_3) = 1 < \frac{16}{9} = \nu_{\mathrm{sym},1}(\Gamma_3)$. Second, for explicit finite plate half-thicknesses ($w = 0.007$ at $R = 2.08$ on $\mathcal{P}_4$, and $w = 0.006$ at $b = 0.72, R = 1.92$ on $\mathcal{P}_6$), we give a computer-assisted proof---via outward-rounded IEEE-754 interval banded $LDL^T$ Sylvester inertia, an $S_3$ representation-theoretic simplicity split, and Davis--Kahan $L^\infty$ eigenvector enclosures---that the boundary-fitted 3D conservative finite-volume Neumann Laplacian has a simple, totally symmetric first positive eigenvalue strictly below all seven odd-parity sectors, whose eigenfunction at the origin strictly exceeds its maximum over the entire boundary ($u(0)/\max_{\partial\Omega_h} u \ge 1.030895$ on $\mathcal{P}_4$ and $\ge 1.098320$ on $\mathcal{P}_6$, forcing all global maxima into the interior and rising to $1.037182$ and $1.105385$ under $2\times$ mesh refinement), while $K \in \{1,2\}$ fail. We outline a validated rational brick FEM, heat-semigroup ultracontractivity, and zero-axiom Lean~4 certificate architecture for closing the discrete-to-continuum $\R^3$ truncation step, and characterize the continuous-$d$ ($d \in [3,60]$) starlike-to-convex homotopy wall $\tau^*(d)$, low-$d$ convex log-concave boundary resilience, and high-$d$ double-sided regime.
+\end{abstract}
+
+\section{Introduction}
+
+Let $\Omega \subset \R^d$ be a bounded connected Lipschitz domain, and let
+\[
+0 = \mu_0(\Omega) < \mu_1(\Omega) \le \mu_2(\Omega) \le \cdots
+\]
+denote the eigenvalues of the Neumann Laplacian $-\Delta u = \mu u$ in $\Omega$ with homogeneous boundary condition $\partial_\nu u = 0$ on $\partial\Omega$. Motivated by the long-time asymptotics of insulated heat flow $u(t,x) = \bar{u} + e^{-\mu_1 t} c_1 \varphi_1(x) + O(e^{-\mu_2 t})$, Rauch conjectured in 1974~\cite{Rauch1974} that every eigenfunction $\varphi_1$ associated with $\mu_1(\Omega)$ attains its global maximum and minimum on $\partial\Omega$.
+
+The conjecture holds on planar lip domains~\cite{BanuelosBurdzy1999}, acute and arbitrary planar triangles~\cite{JudgeMondal2020}, and sufficiently symmetric convex planar domains~\cite{JerisonNadirashvili2000}. Conversely, Burdzy and Werner~\cite{BurdzyWerner1999} constructed the first planar counterexample on a domain with holes, subsequently simplified by Burdzy~\cite{Burdzy2005} and studied numerically by Kleefeld~\cite{Kleefeld2021} on planar domains with a single hole. Without topological holes, two landmark geometric barriers remained: convex domains and starlike domains. In sufficiently high dimension $d \gg 1$, de~Dios~Pont~\cite{deDiosPont2024} recently disproved the conjecture even for strictly convex domains. In dimension $d = 3$, Atar and Burdzy~\cite{AtarBurdzy2026} disproved the conjecture for domains starlike about the origin by surrounding the unit ball with an asymptotically dense array of infinitely thin circular cooling disks ($K \to \infty$) analyzed in the homogenized limit.
+
+A natural structural question raised by~\cite{AtarBurdzy2026} is how little geometric complexity is actually required in $\R^3$:
+\begin{enumerate}
+\item \emph{Must the number of cooling sheets tend to infinity ($K \to \infty$), or does a small finite threshold $K^*$ suffice?}
+\item \emph{Are curved spherical boundaries or circular fins essential, or can a 3D starlike counterexample be realized as an explicit, flat-faced orthogonal polyhedron built from axis-aligned rectangular boxes of positive thickness $w > 0$?}
+\end{enumerate}
+
+In this paper we answer the discrete counterpart of both questions rigorously at explicit finite thickness $w > 0$, establish the exact analytical mechanism selecting the sharp three-plate threshold $K^* = 3$, and analyze the transition across dimensions $d \in [3, 60]$. Specifically:
+\begin{itemize}
+\item \textbf{Orthogonal Box-Plate Polyhedra \& Sharp $K^* = 3$ Threshold (Section~\ref{sec:geom}):} Replacing the unit ball and curved disks of~\cite{AtarBurdzy2026} by the unit cube $[-1,1]^3$ and $K \in \{1,2,3\}$ coordinate-plane square plates of outer half-width $R > 1$ and half-thickness $w \in (0,1)$ produces bounded starlike orthogonal polyhedra $\mathcal{P}_{K+1}(R,w)$ having $16$, $30$, and $54$ flat polygonal faces, respectively; replacing $[-1,1]^3$ by a three-box Swiss-Cross core of half-width $b \in (w,1)$ trims the eight distant cube corners to yield a $102$-face six-box polyhedron $\mathcal{P}_6(b,R,w)$. In Proposition~\ref{prop:kirchhoff}, we compute the exact Kirchhoff spectrum of the spherical cross-sections $\Gamma_K = \Sph^2 \cap \bigcup_{j=1}^K \{x_j = 0\}$: at $K = 2$, a reflection-even $(+,+,+)$ quadrupole mode ties the odd dipoles at $\nu = 1$ (zero angular gap), whereas at $K^* = 3$ the cross-section becomes the $12$-edge regular octahedron metric graph $K_{2,2,2}$, lifting the lowest non-constant $(+,+,+)$ mode to $\nu_{E_g} = \frac{16}{9} > 1$.
+\item \textbf{Computer-Assisted Finite-Thickness Proof on the 3D Conservative Operator (Sections~\ref{sec:disc}--\ref{sec:cert}):} On a boundary-fitted Cartesian brick mesh that conforms exactly to every face of $\mathcal{P}_{K+1}(R,w)$ and $\mathcal{P}_6(b,R,w)$, we prove an $S_3$ representation-splitting lemma (Lemma~\ref{lem:s3}) that reduces global simplicity in $\R^{N_{\mathrm{3D}}}$ to Sylvester inertia counts on two small matrices: a $P_{xy}$-antisymmetric half-octant Stieltjes matrix capturing all $E_g$ and $A_{2g}$ modes, and a $1/48$-space $A_{1g}$ orbit matrix. Using compiler-barrier outward-rounded IEEE-754 interval arithmetic (\texttt{FE\_DOWNWARD}/\texttt{FE\_UPWARD}) and a pointwise $L^\infty$ Davis--Kahan enclosure (Lemma~\ref{lem:dk}), Theorem~\ref{thm:poly3d} rigorously certifies that at $(R,w) = (2.08, 0.007)$ on $\mathcal{P}_4$ and $(b,R,w) = (0.72, 1.92, 0.006)$ on $\mathcal{P}_6$, the first positive discrete Neumann eigenvalue is simple, totally symmetric, and strictly exceeds its boundary maximum at the origin ($u_0 / \max_{\partial\Omega_h} u \ge 1.030895$ and $\ge 1.098320$, ruling out boundary hot spots), while $K = 1$ and $K = 2$ fail. Both ratios increase under $2\times$ mesh refinement (to $1.037182$ and $1.105385$ on $97{,}344$ and $108{,}928$ cells, with numerical global maximum uniquely at the origin) and persist monotonically as $w \downarrow 0$.
+\item \textbf{Continuum Bridge, Zero-Axiom Lean~4 Certificates \& Continuous-$d$ Homotopy (Sections~\ref{sec:bridge}--\ref{sec:homotopy}):} In Section~\ref{sec:bridge} we detail an exact-rational conforming/nonconforming brick FEM and Neumann heat-semigroup $L^2 \to L^\infty$ architecture for closing the continuum truncation bound on $\mathcal{P}_4$ and $\mathcal{P}_6$, paired with division-free positive-definiteness witnesses in Lean~4~\cite{MansonLean2026}. Finally, Section~\ref{sec:homotopy} analyzes a $d$-dimensional Hashin--Shtrikman homotopy ($d \in [3,60]$), demonstrating $R_d = 1 + O(d^{-1/2})$ radius compression via constant-cross-section tapered fins, reverse-mode IFT discrete adjoint optimization, and a high-dimension double-sided $|u(0)| / \max_{\partial\Omega}|u| > 1$ transition.
+\end{itemize}
+
+\section{Orthogonal Box-Plate Polyhedra and the Sharp \texorpdfstring{$K^* = 3$}{K* = 3} Threshold}\label{sec:geom}
+
+\subsection{Explicit Box-Union Domains, Starlikeness, and Face Enumeration}
+
+For outer half-width $R > 1$ and half-thickness $w \in (0, 1)$, define the three orthogonal coordinate-plane square plates in $\R^3$ by
+\begin{align*}
+\Pi_1(R,w) &= [-R,R] \times [-R,R] \times [-w,w], \\
+\Pi_2(R,w) &= [-w,w] \times [-R,R] \times [-R,R], \\
+\Pi_3(R,w) &= [-R,R] \times [-w,w] \times [-R,R].
+\end{align*}
+
+\begin{definition}[Orthogonal Box-Plate Polyhedra]\label{def:poly}
+For $K \in \{1,2,3\}$, $R > 1$, and $0 < w < b \le 1$, define:
+\begin{enumerate}
+\item The \emph{$(K+1)$-box cube-plate polyhedron} (using plates $\{1\}$ for $K=1$, $\{2,3\}$ for $K=2$, and $\{1,2,3\}$ for $K=3$):
+\begin{equation}\label{eq:p4}
+\mathcal{P}_{K+1}(R,w) = [-1,1]^3 \;\cup\; \bigcup_{j \in \mathcal{I}_K} \Pi_j(R,w),
+\end{equation}
+where $\mathcal{I}_1 = \{1\}$, $\mathcal{I}_2 = \{2,3\}$, and $\mathcal{I}_3 = \{1,2,3\}$.
+\item The \emph{six-box Swiss-Cross polyhedron} ($K = 3$, $0 < w < b < 1 < R$):
+\begin{equation}\label{eq:p6}
+\mathcal{P}_6(b,R,w) = \mathcal{C}_3(b) \;\cup\; \bigcup_{j=1}^3 \Pi_j(R,w),
+\end{equation}
+where $\mathcal{C}_3(b) = ([-1,1]\times[-b,b]^2) \cup ([-b,b]\times[-1,1]\times[-b,b]) \cup ([-b,b]^2\times[-1,1])$ trims the eight corners $(\pm 1, \pm 1, \pm 1)$ of the unit cube.
+\end{enumerate}
+\end{definition}
+
+\begin{lemma}[Starlikeness and Coplanar Face Count]\label{lem:geom}
+For every $R > 1$ and $0 < w < b < 1$, the domains $\mathcal{P}_2(R,w)$, $\mathcal{P}_3(R,w)$, $\mathcal{P}_4(R,w)$, and $\mathcal{P}_6(b,R,w)$ are bounded Lipschitz polyhedra, strictly starlike with respect to the origin $0 \in \R^3$, with zero curved surfaces and $16$, $30$, $54$, and $102$ maximal connected coplanar polygonal faces, respectively. Moreover, both $\mathcal{P}_4(R,w)$ and $\mathcal{P}_6(b,R,w)$ are invariant under the full $48$-element octahedral symmetry group $O_h = \Z_2^3 \rtimes S_3$.
+\end{lemma}
+
+\begin{proof}
+Each constituent box in~\eqref{eq:p4}--\eqref{eq:p6} has the form $B_m = [-a_{m,1}, a_{m,1}] \times [-a_{m,2}, a_{m,2}] \times [-a_{m,3}, a_{m,3}]$ with $a_{m,i} \ge w > 0$, which is convex and contains the open ball $B(0,w) \subset \operatorname{int}(B_m)$. For any $x \in \bigcup_m B_m$, choosing $B_m \ni x$ gives $|(1-t)y_i + t x_i| \le (1-t)|y_i| + t|x_i| < (1-t)a_{m,i} + t a_{m,i} = a_{m,i}$ for all $y \in B(0,w)$, $t \in [0,1)$, and $1 \le i \le 3$, so $(1-t)B(0,w) + t x \subset \operatorname{int}(B_m)$ for all $t \in [0,1)$ and $[0,x] \subset B_m$. Thus the union is strictly starlike with respect to $B(0,w)$ (hence Lipschitz and starlike about $0$).
+
+To count the maximal connected coplanar boundary faces of $\mathcal{P}_4(R,w)$, observe that $\partial\mathcal{P}_4(R,w)$ lies exclusively on the $18$ planes $x_i = \pm 1$, $x_i = \pm w$, and $x_i = \pm R$ ($i=1,2,3$):
+\begin{itemize}
+\item On each of the $6$ cube planes $x_i = \pm 1$, the two transverse plates $\{|x_j| \le w\}$ and $\{|x_k| \le w\}$ slice $[-1,1]^2$ into $4$ disjoint corner squares of side $1 - w$, yielding $6 \times 4 = 24$ faces.
+\item On each of the $6$ broad fin planes $x_i = \pm w$, the protruding annulus $[-R,R]^2 \setminus [-1,1]^2$ is sliced by $\{|x_j| \le w\}$ and $\{|x_k| \le w\}$ into $4$ disjoint L-shaped octant polygons, yielding $6 \times 4 = 24$ faces.
+\item On each of the $6$ outer rim planes $x_i = \pm R$, the union $(\{\pm R\} \times [-R,R]\times[-w,w]) \cup (\{\pm R\} \times [-w,w]\times[-R,R])$ forms $1$ connected cross-shaped polygon per plane, yielding $6 \times 1 = 6$ faces.
+\end{itemize}
+Summing gives $24 + 24 + 6 = 54$ faces for $\mathcal{P}_4(R,w)$. Grouping similarly by coordinate level $\{|x_i| = 1,\, |x_i| = w,\, |x_i| = R\}$ gives $10 + 2 + 4 = 16$ faces for $\mathcal{P}_2(R,w)$ and $16 + 8 + 6 = 30$ faces for $\mathcal{P}_3(R,w)$, while $\{|x_i| = 1,\, |x_i| = b,\, |x_i| = w,\, |x_i| = R\}$ gives $24 + 48 + 24 + 6 = 102$ faces for $\mathcal{P}_6(b,R,w)$ (each of the $6$ step planes $x_i = \pm b$ contributing $8$ core step rectangles). Octahedral invariance of $\mathcal{P}_4$ and $\mathcal{P}_6$ under coordinate sign flips $\Z_2^3$ and permutations $S_3$ is immediate from~\eqref{eq:p4}--\eqref{eq:p6}.
+\end{proof}
+
+\subsection{Exact Kirchhoff Quantum-Graph Spectrum on \texorpdfstring{$\Sph^2$}{S\texttwosuperior} for \texorpdfstring{$K = 1, 2, 3$}{K = 1, 2, 3}}
+
+Why do $K = 1$ and $K = 2$ orthogonal plates fail to produce an interior hot spot, while $K^* = 3$ succeeds? On any outer sphere $S_r = \{x \in \R^3 : |x| = r\}$ with $r \in (1, R)$, the plates intersect $S_r$ in a thin neighborhood of width $2w$ around the scaled 1D geodesic graph $r\Gamma_K$, where
+\[
+\Gamma_K = \Sph^2 \cap \bigcup_{j \in \mathcal{I}_K} \{x_j = 0\}.
+\]
+Because all plates share equal transverse thickness $2w$ and meet orthogonally along coordinate axes in overlap squares of negligible area $O(w^2) \ll O(w)$, the normalized angular Neumann Rayleigh quotient on $S_r \cap \mathcal{P}_{K+1}(R,w)$ converges as $w \downarrow 0$ to $r^{-2}(-\Delta_{\Gamma_K})$, where $-\Delta_{\Gamma_K}$ is the unweighted Kirchhoff quantum-graph Laplacian ($-f_e''(s) = \nu f_e(s)$ in arclength $s$ on each edge $e$, continuous at vertices, with zero outgoing derivative sum $\sum_{e \sim v} \partial_\nu f_e(v) = 0$ at every vertex $v$).
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[scale=1.12, every node/.style={font=\small}]
+  % Panel 1: K = 1
+  \begin{scope}[xshift=0cm]
+    \draw[thick, gray!40, dashed] (0,0) circle (1.15);
+    \draw[very thick, teal!80!black] (-1.15,0) arc (180:360:1.15 and 0.36);
+    \draw[very thick, teal!80!black, dashed] (1.15,0) arc (0:180:1.15 and 0.36);
+    \fill[red!75!black] (0,1.15) circle (2.0pt) node[above=2pt] {\scriptsize N pole overheats};
+    \fill[red!75!black] (0,-1.15) circle (2.0pt);
+    \node[align=center] at (0,-1.74) {\textbf{$K=1$: $\Gamma_1 \cong S^1$}\\{\scriptsize 1 loop ($L=2\pi$), 2 spherical caps}};
+  \end{scope}
+
+  % Panel 2: K = 2
+  \begin{scope}[xshift=5.1cm]
+    \draw[thick, gray!35, dashed] (0,0) circle (1.15);
+    \draw[very thick, blue!75!black] (0,1.15) arc (90:270:0.48 and 1.15) node[midway,left=-1pt] {\scriptsize $+$};
+    \draw[very thick, blue!75!black] (0,1.15) arc (90:-90:0.48 and 1.15) node[midway,right=-1pt] {\scriptsize $+$};
+    \draw[very thick, orange!85!black] (0,1.15) arc (90:270:1.05 and 1.15) node[pos=0.5,left=1pt] {\scriptsize $-$};
+    \draw[very thick, orange!85!black] (0,1.15) arc (90:-90:1.05 and 1.15) node[pos=0.5,right=1pt] {\scriptsize $-$};
+    \fill[black] (0,1.15) circle (2.1pt);
+    \fill[black] (0,-1.15) circle (2.1pt);
+    \node[align=center] at (0,-1.74) {\textbf{$K=2$: $\Gamma_2$ (4 edges, $L=\pi$)}\\{\scriptsize $\nu_{\mathrm{sym},1} = \nu_{\mathrm{odd},1} = 1$ (quadrupole tie)}};
+  \end{scope}
+
+  % Panel 3: K* = 3
+  \begin{scope}[xshift=10.6cm]
+    \draw[very thick, teal!80!black] (0,0) circle (1.15);
+    \draw[very thick, teal!80!black] (-1.15,0) arc (180:360:1.15 and 0.36);
+    \draw[very thick, teal!80!black, dashed] (1.15,0) arc (0:180:1.15 and 0.36);
+    \draw[very thick, teal!80!black] (0,1.15) arc (90:270:0.38 and 1.15);
+    \draw[very thick, teal!80!black, dashed] (0,1.15) arc (90:-90:0.38 and 1.15);
+    \fill[black] (0,1.15) circle (2.1pt);
+    \fill[black] (0,-1.15) circle (2.1pt);
+    \fill[black] (1.15,0) circle (2.1pt);
+    \fill[black] (-1.15,0) circle (2.1pt);
+    \fill[black] (-0.38,-0.335) circle (2.1pt);
+    \fill[black] (0.38,0.335) circle (2.1pt);
+    \node[align=center] at (0,-1.74) {\textbf{$K^*=3$: $\Gamma_3 \cong K_{2,2,2}$ (12 edges, $L=\frac{\pi}{2}$)}\\{\scriptsize $\nu_{\mathrm{odd},1}=1 < \frac{16}{9}=\nu_{\mathrm{sym},1}$ (gap $\Delta\nu = \frac{7}{9}$)}};
+  \end{scope}
+\end{tikzpicture}%
+}
+\caption{Spherical fin cross-sections $\Gamma_K = \Sph^2 \cap \bigcup_{j \in \mathcal{I}_K} \{x_j = 0\}$. At $K = 2$, the four $\pi$-semicircles support a reflection-even $(+,+,+)$ quadrupole mode ($+\sin\theta$ on $\{y=0\}$, $-\sin\theta$ on $\{x=0\}$) degenerate with the three odd dipoles at $\nu = 1$. Adding the equatorial plate ($K^* = 3$) bisects all four arcs into the $12$ quarter-circle edges of the regular octahedron metric graph $K_{2,2,2}$, lifting the $(+,+,+)$ quadrupole $E_g$ doublet to $\nu = 16/9$.}
+\label{fig:kirchhoff}
+\end{figure}
+
+Let $\mathcal{H}_{\mathrm{sym}}$ denote the reflection-even subspace of functions on $\Gamma_K$ invariant under all three coordinate sign flips $(x_1, x_2, x_3) \mapsto (\pm x_1, \pm x_2, \pm x_3)$, and let $\mathcal{H}_{\mathrm{odd}} = \mathcal{H}_{\mathrm{sym}}^\perp$ denote the orthogonal complement spanned by the seven odd-parity reflection sectors. Write $\nu_{\mathrm{sym},1}(\Gamma_K) > 0$ for the first positive eigenvalue of $-\Delta_{\Gamma_K}$ in $\mathcal{H}_{\mathrm{sym}}$, and $\nu_{\mathrm{odd},1}(\Gamma_K)$ for the minimum eigenvalue across $\mathcal{H}_{\mathrm{odd}}$.
+
+\begin{proposition}[Exact Kirchhoff Spectral Gap at $K^* = 3$]\label{prop:kirchhoff}
+The Kirchhoff quantum-graph Laplacians $-\Delta_{\Gamma_K}$ on $\Sph^2$ satisfy:
+\begin{enumerate}
+\item \textbf{($K = 1$, Single Great Circle):} $\Gamma_1 \cong S^1$ has $\nu_{\mathrm{odd},1}(\Gamma_1) = 1$ (multiplicity~$2$) and $\nu_{\mathrm{sym},1}(\Gamma_1) = 4$ (multiplicity~$1$, $\cos 2\varphi$), while $\Sph^2 \setminus \Gamma_1$ consists of two hemispheres of angular radius $\pi/2$ leaving the axial poles $(0,0,\pm 1)$ uncooled.
+\item \textbf{($K = 2$, Dipole--Quadrupole Degeneracy):} $\Gamma_2$ consists of $2$ polar vertices $(0,0,\pm 1)$ joined by $4$ semicircular edges of length $L = \pi$. Its lowest positive eigenvalue is $\nu_1(\Gamma_2) = 1$ with multiplicity~$4$, spanning all three odd dipoles and one reflection-even $(+,+,+)$ quadrupole mode. In particular,
+\[
+\nu_{\mathrm{sym},1}(\Gamma_2) = \nu_{\mathrm{odd},1}(\Gamma_2) = 1 \qquad (\text{zero angular spectral gap}).
+\]
+\item \textbf{($K^* = 3$, Octahedron Graph $K_{2,2,2}$):} $\Gamma_3$ consists of $6$ axial vertices $\{\pm e_1, \pm e_2, \pm e_3\}$ joined by $12$ quarter-circle edges of length $L = \pi/2$, forming the $1$-skeleton of the regular octahedron $K_{2,2,2}$. Under $S_3$ coordinate permutations, $\mathcal{H}_{\mathrm{sym}}$ splits into $A_{1g} \oplus E_g \oplus A_{2g}$ with exact lowest positive eigenvalues
+\begin{equation}\label{eq:k3spec}
+\nu_{\mathrm{odd},1}(\Gamma_3) = 1 \;\; (T_{1u},\, \text{mult.\ } 3), \qquad
+\nu_{\mathrm{sym},1}(\Gamma_3) = \frac{16}{9} \;\; (E_g,\, \text{mult.\ } 2),
+\end{equation}
+followed in $\mathcal{H}_{\mathrm{sym}}$ by $\nu_{\mathrm{sym},2}(\Gamma_3) = \frac{64}{9}$ ($E_g$, mult.\ $2$) and $\nu_{A_{1g},1}(\Gamma_3) = \nu_{A_{2g},1}(\Gamma_3) = 16$. Thus $K^* = 3$ opens a strict angular gap $\nu_{\mathrm{sym},1}(\Gamma_3) - \nu_{\mathrm{odd},1}(\Gamma_3) = \frac{7}{9} > 0$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+Part~(1) is immediate from the Fourier series on $S^1$ of circumference $2\pi$, where $\cos\varphi, \sin\varphi$ are odd ($\nu = 1$) and $\cos 2\varphi = (x^2-y^2)/r^2$ is $(+,+,+)$-even ($\nu = 4$, while $\sin 2\varphi = 2xy/r^2$ is odd).
+
+For~(2), parameterize the four meridian edges $e_1, e_2 \subset \{y=0\}$ ($\pm x > 0$) and $e_3, e_4 \subset \{x=0\}$ ($\pm y > 0$) by colatitude $\theta \in [0, \pi]$ from $p_+ = (0,0,1)$ to $p_- = (0,0,-1)$. For any $\nu = \omega^2 > 0$, the general solution on $e_j$ continuous at $\theta = 0$ is $f_j(\theta) = a \cos(\omega\theta) + c_j \sin(\omega\theta)$. Continuity at $\theta = \pi$ requires $(c_j - c_k)\sin(\omega\pi) = 0$, while Kirchhoff's law at $\theta = 0$ requires $\omega \sum_{j=1}^4 c_j = 0$. If $\sin(\omega\pi) \ne 0$, then $c_1 = \dots = c_4$, so $\sum_{j=1}^4 c_j = 0$ forces $c_j = 0$, and Kirchhoff at $\theta = \pi$ ($\sum_{j=1}^4 (-f_j'(\pi)) = 4\omega a \sin(\omega\pi) = 0$) forces $a = 0$. Thus $\omega \in \Z_{\ge 1}$. At the lowest mode $\omega = 1$ ($\nu = 1$), $\sin\pi = 0$ and $\cos'(\pi) = 0$, so every tuple $(a, c_1, c_2, c_3, c_4)$ with $\sum_{j=1}^4 c_j = 0$ satisfies continuity and Kirchhoff at both poles. This $4$-dimensional eigenspace is spanned by the $z$-dipole ($a=1, c=0$), the $x$- and $y$-dipoles $c = (1,-1,0,0)$ and $(0,0,1,-1)$, and the $(+,+,+)$-invariant quadrupole $a = 0,\, c = (1,1,-1,-1)$ (equal to $+\sin\theta$ on $\{y=0\}$ and $-\sin\theta$ on $\{x=0\}$; Figure~\ref{fig:kirchhoff}, center). Hence $\nu_{\mathrm{sym},1}(\Gamma_2) = \nu_{\mathrm{odd},1}(\Gamma_2) = 1$.
+
+For~(3), every edge $e = (u,v)$ of $\Gamma_3 \cong K_{2,2,2}$ has length $L = \pi/2$ and every vertex has degree~$4$. Whenever $\sin(\omega\pi/2) \ne 0$ (i.e., $\omega \notin 2\Z_{\ge 1}$), writing $f(s) = f(u)\cos(\omega s) + \frac{f(v) - f(u)\cos(\omega\pi/2)}{\sin(\omega\pi/2)}\sin(\omega s)$ along $s \in [0,\pi/2]$ gives outgoing derivative $f'_{u\to v}(0) = \frac{\omega}{\sin(\omega\pi/2)}(f(v) - f(u)\cos(\omega\pi/2))$. Summing over the $4$ neighbors of $u$ yields Cattaneo's exact secular correspondence~\cite{vonBelow1985,Cattaneo1997}:
+\begin{equation}\label{eq:cattaneo}
+(A_{\mathrm{oct}} f)(u) := \sum_{v \sim u} f(v) = 4\cos\!\left(\frac{\omega\pi}{2}\right) f(u), \qquad \omega \in (0,\infty) \setminus 2\Z_{\ge 1}.
+\end{equation}
+On the $6$ vertices $\{\pm e_1, \pm e_2, \pm e_3\}$, each vertex is adjacent to all vertices except itself and its antipode $-u$, so $A_{\mathrm{oct}} = J_6 - I_6 - P_{\mathrm{ant}}$ has spectrum $\{4^{(1)}, 0^{(3)}, (-2)^{(2)}\}$:
+\begin{itemize}
+\item $\mu_{\mathrm{adj}} = 4$ ($A_{1g}$, $f \equiv 1$): $\cos(\omega\pi/2) = 1$ has no root outside $2\Z_{\ge 1}$.
+\item $\mu_{\mathrm{adj}} = 0$ ($T_{1u}$ odd dipoles, $f(\pm e_i) = \pm \delta_{ik}$, mult.~$3$): $\cos(\omega\pi/2) = 0$ gives $\omega = 1, 3, \dots$, so $\nu_{\mathrm{odd},1}(\Gamma_3) = 1$.
+\item $\mu_{\mathrm{adj}} = -2$ ($E_g$ even quadrupoles, $\sum_{i=1}^3 f(e_i) = 0$ with $f(-e_i) = f(e_i)$, mult.~$2$): $\cos(\omega\pi/2) = -\frac{1}{2}$ gives $\omega = \frac{4}{3}, \frac{8}{3}, \dots$, so $\nu_{\mathrm{sym},1}(\Gamma_3) = \frac{16}{9}$ and $\nu_{\mathrm{sym},2}(\Gamma_3) = \frac{64}{9}$.
+\end{itemize}
+At the first Dirichlet threshold $\omega = 2$ ($\nu = 4$), any solution $f_e(s) = f(u)\cos(2s) + c_e\sin(2s)$ along $s \in [0,\pi/2]$ satisfies $f(v) = -f(u)$; in $\mathcal{H}_{\mathrm{sym}}$ ($f(-e_i) = f(e_i)$), traversing the odd $3$-cycle $\{e_1, e_2, e_3\}$ forces $f(e_1) = f(e_2) = f(e_3) = 0$. The remaining vertex-vanishing ansatz $f_e(s) = c_e \sin(2s)$ in $\mathcal{H}_{\mathrm{sym}}$ assigns weights $c_{12}, c_{23}, c_{31}$ to the three positive-octant edges (with outgoing derivative $+2c_e$ at both endpoints since $\sin(2(\frac{\pi}{2}-s)) = \sin(2s)$), so Kirchhoff at $e_1, e_2, e_3$ forces $c_{12} + c_{31} = c_{12} + c_{23} = c_{23} + c_{31} = 0$, hence $c \equiv 0$ (all $\nu = 4$ modes lie in $\mathcal{H}_{\mathrm{odd}}$). At $\omega = 4$ ($\nu = 16$, $\cos 2\pi = +1$), $\cos(4s)$ on every edge realizes $\nu_{A_{1g},1} = 16$, while orienting $\{e_1 \to e_2 \to e_3 \to e_1\}$ cyclically with $\sin(4s)$ (extended evenly across octants) realizes $\nu_{A_{2g},1} = 16$. This proves~\eqref{eq:k3spec}.
+\end{proof}
+
+\begin{remark}[Core-Corner Geometry and the Swiss-Cross Boost]\label{rem:corners}
+Proposition~\ref{prop:kirchhoff} explains both failure modes below $K^* = 3$ and the geometric role of the core:
+\begin{enumerate}
+\item At $K = 1$, although $\nu_{\mathrm{sym},1}(\Gamma_1) = 4 > 1$, the single equatorial plate cools $\partial([-1,1]^3)$ only along $\{|z| \le w\}$, leaving the insulated top and bottom faces $z = \pm 1$ far from the heat sink so that $u(0,0,\pm 1) > u(0,0,0)$.
+\item At $K = 2$, the zero angular gap $\nu_{\mathrm{sym},1}(\Gamma_2) = \nu_{\mathrm{odd},1}(\Gamma_2) = 1$ allows the $(+,+,+)$ quadrupole mode to hybridize with the radial mode, overheating the four exposed vertical cube edges $(\pm 1, \pm 1, z)$ maximally distant from $\{x=0\} \cup \{y=0\}$.
+\item At $K^* = 3$, every face of $[-1,1]^3$ is bisected by two cooling plates, and the points on $\partial([-1,1]^3)$ furthest from $\bigcup_{j=1}^3 \{x_j = 0\}$ are the eight vertices $(\pm 1, \pm 1, \pm 1)$ at Euclidean distance $1$ from each plane. Trimming those eight corners via $\mathcal{P}_6(b,R,w)$ ($b = 0.72$) removes the warmest boundary pockets and triples the excess hot-spots margin $(u(0)/\max_{\partial\Omega} u - 1)$ from $+3.1\%$ to $+9.8\%$.
+\end{enumerate}
+\end{remark}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{polyhedron_k123_proof.png}
+\caption{Three-dimensional octant cutaways of the first reflection-symmetric Neumann eigenfunction on $\mathcal{P}_{K+1}(2.08, 0.007)$ as the number of orthogonal square plates increases from $K = 1$ ($16$ faces, left: exposed North/South faces overheat, $u(0)/\max_{\partial} u = 0.8861 < 1$) to $K = 2$ ($30$ faces, center: four equatorial sectors overheat, $u(0)/\max_{\partial} u = 0.9446 < 1$) to the sharp threshold $K^* = 3$ ($54$ flat faces, right: certified strict interior hot spot at the origin, $u(0)/\max_{\partial} u \ge 1.0309$, rising to $\ge 1.0983$ on $\mathcal{P}_6$).}
+\label{fig:cutaway}
+\end{figure}
+
+\section{Boundary-Fitted 3D Discretization and \texorpdfstring{$O_h$}{O\_h} Symmetry Reduction}\label{sec:disc}
+
+\subsection{Conforming Graded Tensor-Product Finite-Volume Operator}
+
+Because every boundary plane of $\mathcal{P}_{K+1}(R,w)$ and $\mathcal{P}_6(b,R,w)$ is axis-aligned at coordinate values $\{0, w, 1, R\}$ (or $\{0, w, b, 1, R\}$), a graded Cartesian partition on $[0, R]^3$ fits $\partial\Omega$ \emph{conformingly} with zero cut-cell or curved-boundary geometric error. For resolution scale $s \in \Z_{\ge 1}$, we partition $[0, R]$ into $N$ subintervals $[e_i, e_{i+1}]$ ($0 = e_0 < e_1 < \dots < e_N = R$) aligned with all material interfaces:
+\begin{itemize}
+\item On $\mathcal{P}_{K+1}(R,w)$: $n_1 = 2s$ uniform cells on $[0,w]$, $n_2 = 7s$ on $[w,1]$, and $n_3 = 6s$ on $[1,R]$ ($N = 15s$).
+\item On $\mathcal{P}_6(b,R,w)$: $n_1 = 2s$ on $[0,w]$, $n_2 = 5s$ on $[w,b]$, $n_3 = 3s$ on $[b,1]$, and $n_4 = 6s$ on $[1,R]$ ($N = 16s$).
+\end{itemize}
+Let $\Delta_i = e_{i+1} - e_i$ and $x_{c,i} = \frac{1}{2}(e_i + e_{i+1})$. A positive-octant brick $C_{i_1,i_2,i_3} = [e_{i_1},e_{i_1+1}]\times[e_{i_2},e_{i_2+1}]\times[e_{i_3},e_{i_3+1}]$ belongs to the active octant mesh $\Omega_h^+$ ($N_{\mathrm{dof}}$ cells, corresponding to $N_{\mathrm{3D}} = 8 N_{\mathrm{dof}}$ cells across $\R^3$) if and only if $(x_{c,i_1}, x_{c,i_2}, x_{c,i_3}) \in \Omega$, which holds identically across the entire open brick $C_{i_1,i_2,i_3}$. A cell $u \in \Omega_h^+$ is marked as a boundary cell ($u \in \partial\Omega_h^+$) iff at least one of its six outer faces lies on $\partial\Omega$ (i.e., $i_m = N-1$ or an adjacent octant brick $(i_1,i_2,i_3) \pm e_m$ with $i_m \ge 0$ lies outside $\Omega_h^+$). Note that cell $u = 0$ corresponds to the origin corner cell $C_{0,0,0} = [0, e_1]^3$, whose three inner faces lie on the interior symmetry planes $x_m = 0$ and whose three outer faces lie strictly inside $B(0,w) \subset \operatorname{int}(\Omega)$, so $0 \notin \partial\Omega_h^+$.
+
+The diagonal cell-volume mass matrix is $M_{uu} = \Delta_{i_1}\Delta_{i_2}\Delta_{i_3} > 0$. For each interior face shared by adjacent active octant cells $u$ and $v$ along axis $m$ (with $i_m' = i_m + 1$), the two-point harmonic conservative flux conductance is
+\[
+c_{uv} = \frac{\prod_{q \ne m} \Delta_{i_q}}{x_{c,i_m+1} - x_{c,i_m}} > 0.
+\]
+Across each coordinate mirror plane $x_m = 0$ ($i_m = 0$), a cell $u$ meets its reflection image $u^{(m)}$ across area $A_{u,m} = \prod_{q \ne m} \Delta_{i_q}$ at center-to-center distance $2 x_{c,0} = \Delta_0$:
+\begin{itemize}
+\item If $u$ is \emph{even} across $x_m = 0$ ($\sigma_m = +1$, $U(u^{(m)}) = +U(u)$), the flux $c_{u,u^{(m)}}(U(u) - U(u^{(m)})) = 0$ vanishes identically (homogeneous Neumann on $x_m = 0$).
+\item If $u$ is \emph{odd} across $x_m = 0$ ($\sigma_m = -1$, $U(u^{(m)}) = -U(u)$), the mirror jump $U(u) - U(u^{(m)}) = 2 U(u)$ across the shared mirror face (conductance $A_{u,m} / (2x_{c,0})$, split equally between the two reflected octants) contributes per-octant diagonal Dirichlet stiffness
+\[
+c_{u,m}^{(0)} = \frac{1}{2}\cdot\frac{A_{u,m}}{2 x_{c,0}}\cdot 2^2 = \frac{\prod_{q \ne m} \Delta_{i_q}}{x_{c,0}} > 0.
+\]
+\end{itemize}
+Thus, in each reflection parity sector $\sigma = (\sigma_1, \sigma_2, \sigma_3) \in \{\pm 1\}^3$, the generalized eigenvalue problem $A_\sigma u = \mu M u$ on $\R^{N_{\mathrm{dof}}}$ is defined by the quadratic form
+\begin{equation}\label{eq:quadform}
+u^T A_\sigma u = \sum_{(u,v) \in \mathcal{E}^+} c_{uv}(u_u - u_v)^2 + \sum_{m=1}^3 \mathbf{1}_{\{\sigma_m = -1\}} \sum_{u : i_m(u)=0} c_{u,m}^{(0)}\, u_u^2.
+\end{equation}
+
+\subsection{Representation-Theoretic \texorpdfstring{$S_3$}{S\_3} Simplicity Split in \texorpdfstring{$(+,+,+)$}{(+,+,+)}}
+
+Proving that the first positive eigenvalue $\mu_{\mathrm{sym},1}$ of $A_{(+,+,+)}$ is globally simple and strictly smaller than the rest of the full-3D spectrum requires bounding $\mu_{\mathrm{odd}} = \min_{\sigma \ne (+,+,+)} \mu_1(A_\sigma, M)$ and bounding the second $(+,+,+)$ eigenvalue $\mu_{\mathrm{sym},2}$ from below. When $K = 3$, the coordinate permutation group $S_3$ acts isometrically on $\Omega_h^+$ and commutes with $(A_{(+,+,+)}, M)$. Direct $LDL^T$ factorization on $\Omega_h^+$ at a shift $\underline{\mu}_{\mathrm{sym},2}$ close to a degenerate $E_g$ doublet can suffer interval fill-in; instead, we split $\operatorname{Spec}(A_{(+,+,+)}, M)$ algebraically into two smaller, well-conditioned matrices.
+
+Define:
+\begin{enumerate}
+\item The \emph{$P_{xy}$-antisymmetric half-octant matrix} $(A_{xy\text{-}\mathrm{anti}}, M_{xy\text{-}\mathrm{anti}})$ on $\Omega_{xy}^< = \{u \in \Omega_h^+ : i_1(u) < i_2(u)\}$, obtained by restricting $v \in \R^{N_{\mathrm{dof}}}$ to satisfy $v(i_2, i_1, i_3) = -v(i_1, i_2, i_3)$ (so $v = 0$ on the diagonal plane $i_1 = i_2$). Note that every diagonal neighbor $(i_1, i_1+1, i_3) \leftrightarrow (i_1+1, i_1, i_3)$ only interacts via the vanished diagonal $i_1 = i_2$ in the $6$-neighbor stencil, so $A_{xy\text{-}\mathrm{anti}}$ is a sparse symmetric Stieltjes M-matrix with strictly positive diagonal and non-positive off-diagonals.
+\item The \emph{$S_3$-invariant $A_{1g}$ orbit matrix} $(A_{A_{1g}}, M_{A_{1g}})$ on the canonical simplex $\Omega_{A_{1g}} = \{(a,b,c) : 0 \le a \le b \le c < N,\, (a,b,c) \in \Omega_h^+\}$, obtained by restricting the quadratic form~\eqref{eq:quadform} and mass $M$ to vectors constant on each $S_3$ permutation orbit $\mathcal{O}(a,b,c)$:
+\[
+(M_{A_{1g}})_{\mathcal{O},\mathcal{O}} = \sum_{u \in \mathcal{O}} M_{uu}, \qquad
+w^T A_{A_{1g}} w = \sum_{(u,v) \in \mathcal{E}^+,\, \mathcal{O}(u) \ne \mathcal{O}(v)} c_{uv}(w_{\mathcal{O}(u)} - w_{\mathcal{O}(v)})^2.
+\]
+\end{enumerate}
+
+\begin{lemma}[$O_h$ Parity Reduction and $S_3$ Simplicity Criterion]\label{lem:s3}
+Suppose $K = 3$ and $\Omega_h^+$ is $S_3$-invariant. Then:
+\begin{enumerate}
+\item The full-3D Neumann spectrum on $\Omega_h$ ($8 N_{\mathrm{dof}}$ cells) is the multiset union of $\Spec(A_\sigma, M)$ over $\sigma \in \{\pm 1\}^3$, and the minimum odd-parity eigenvalue equals
+\[
+\mu_{\mathrm{odd}} = \min\big\{\mu_1(A_{(-1,1,1)}, M),\; \mu_1(A_{(-1,-1,1)}, M),\; \mu_1(A_{(-1,-1,-1)}, M)\big\}.
+\]
+\item For any shift $\underline{\mu} > 0$, if $A_{xy\text{-}\mathrm{anti}} - \underline{\mu}\, M_{xy\text{-}\mathrm{anti}} \succ 0$ ($0$ negative pivots) and $A_{A_{1g}} - \underline{\mu}\, M_{A_{1g}}$ is non-singular with exactly $2$ negative eigenvalues, then $A_{(+,+,+)}$ has \emph{at most two eigenvalues counted with multiplicity} strictly below $\underline{\mu}$ (namely $\mu_0 = 0$ and a simple, purely $S_3$-invariant eigenvalue $\mu_{\mathrm{sym},1} < \underline{\mu} \le \mu_{\mathrm{sym},2}$).
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}
+Part~(1) follows from orthogonal decomposition under the commuting reflection involutions $R_1, R_2, R_3$ on $\R^{8 N_{\mathrm{dof}}}$, and from $S_3$ conjugacy grouping the seven non-trivial parity sectors into the three orbit classes of $(-1,1,1)$ (size~$3$), $(-1,-1,1)$ (size~$3$), and $(-1,-1,-1)$ (size~$1$).
+
+For~(2), decompose $V = \R^{N_{\mathrm{dof}}}$ ($M$-orthogonally) into isotypic components under the three irreducible representations of $S_3$:
+\[
+V = V_{A_{1g}} \oplus V_{A_{2g}} \oplus V_{E_g},
+\]
+where $A_{1g}$ is the trivial $1$D representation, $A_{2g}$ is the $1$D alternating sign representation, and $E_g$ is the standard $2$D representation. Because $S_3$ acts by $M$-orthogonal permutations commuting with $A_{(+,+,+)}$, $(A_{(+,+,+)}, M)$ block-diagonalizes across $V_{A_{1g}}$, $V_{A_{2g}}$, and $V_{E_g}$.
+\begin{itemize}
+\item Restricted to $V_{A_{1g}}$, the generalized Rayleigh quotient of~\eqref{eq:quadform} coincides identically with $(A_{A_{1g}}, M_{A_{1g}})$, which by hypothesis has non-zero determinant at $\underline{\mu}$ and exactly $2$ eigenvalues in $(-\infty, \underline{\mu}]$ (one of which is $\mu_0 = 0$ with constant eigenvector $\mathbf{1} \in V_{A_{1g}}$).
+\item Let $P_{xy} \in S_3$ denote the transposition swapping $i_1 \leftrightarrow i_2$, and let $V_- = \{v \in V : P_{xy} v = -v\}$, which is naturally isomorphic to $\R^{|\Omega_{xy}^<|}$ equipped with $(A_{xy\text{-}\mathrm{anti}}, M_{xy\text{-}\mathrm{anti}})$. Since $A_{xy\text{-}\mathrm{anti}} - \underline{\mu}\, M_{xy\text{-}\mathrm{anti}} \succ 0$, every generalized eigenvalue of $(A_{(+,+,+)}, M)$ on $V_-$ exceeds $\underline{\mu}$.
+\item On $V_{A_{2g}}$, $\operatorname{sgn}(P_{xy}) = -1$, so $V_{A_{2g}} \subset V_-$ entirely; hence all $A_{2g}$ eigenvalues exceed $\underline{\mu}$.
+\item Finally, if $V_{E_g}$ possessed any eigenvalue $\lambda \le \underline{\mu}$, its $S_3$-invariant eigenspace inside $V_{E_g}$ would contain at least one irreducible $2$D copy $W \cong E_g$. In the standard $2$D representation $E_g$ of $S_3$, the reflection $P_{xy}$ has trace $0$ and eigenvalues $\{+1, -1\}$, so $W \cap V_- \ne \{0\}$ would yield a non-zero eigenvector in $V_-$ with eigenvalue $\lambda \le \underline{\mu}$, contradicting $A_{xy\text{-}\mathrm{anti}} - \underline{\mu}\, M_{xy\text{-}\mathrm{anti}} \succ 0$.
+\end{itemize}
+Hence all eigenvalues of $V_{A_{2g}} \oplus V_{E_g}$ strictly exceed $\underline{\mu}$, and $(A_{(+,+,+)}, M)$ has at most $2$ eigenvalues (counted with multiplicity) in $(-\infty, \underline{\mu}]$.
+\end{proof}
+
+\section{Outward-Rounded Interval Certification at Finite Thickness}\label{sec:cert}
+
+\subsection{Interval Arithmetic, Banded Sylvester Inertia, and \texorpdfstring{$L^\infty$}{L-infinity} Davis--Kahan Bound}
+
+To eliminate floating-point rounding ambiguity, every verification stage in \texttt{hotspots\_runtime.h} executes in compiler-barrier IEEE-754 double-precision interval arithmetic. Each interval $[x] = [\underline{x}, \overline{x}]$ wraps elementary operations in \texttt{noinline} functions using \texttt{volatile} operands around \texttt{fesetround(FE\_DOWNWARD)} and \texttt{fesetround(FE\_UPWARD)}, preventing compiler reordering across rounding-mode switches under \texttt{-O3}. All mesh widths $[\Delta_i]$, cell volumes $[M_u]$, and face conductances $[c_{uv}]$ are enclosed outward from the rational/IEEE-754 partition coordinates $e_i$.
+
+\begin{lemma}[Outward-Rounded Sylvester Inertia and Pointwise $L^\infty$ Enclosure]\label{lem:dk}
+Let $(A, M)$ denote the exact real $(+,+,+)$ matrices enclosed in $([A], [M])$ with $M = \operatorname{diag}(M_0, \dots, M_{N_{\mathrm{dof}}-1}) \succ 0$, and let $u_{\mathrm{cand}} \in \R^{N_{\mathrm{dof}}}$ be a fixed floating-point candidate vector. Define the exact $M$-orthogonal real vector
+\[
+\tilde{u} := u_{\mathrm{cand}} - \frac{\sum_j M_j u_{\mathrm{cand},j}}{\sum_j M_j}\,\mathbf{1}, \qquad \langle \tilde{u}, \mathbf{1}\rangle_M = 0,
+\]
+enclosed in $[u]$ with $\underline{\|\tilde{u}\|_M^2} > 0$, and let $[\rho] = [\underline{\rho}, \overline{\rho}]$ enclose its Rayleigh quotient $\rho = (\tilde{u}^T A \tilde{u}) / (\tilde{u}^T M \tilde{u})$. Suppose:
+\begin{enumerate}
+\item Banded interval $LDL^T$ factorization of $[A_\sigma] - \underline{\mu}_{\mathrm{odd}}[M]$ completes with strictly positive interval pivots ($\underline{D_{jj}} > 0$ for all $j$) across the odd parity representatives $\sigma$ of Lemma~\ref{lem:s3}(1), with $\overline{\rho} < \underline{\mu}_{\mathrm{odd}}$.
+\item The $S_3$-split interval $LDL^T$ factorizations at shift $\underline{\mu}_{\mathrm{sym},2} > \overline{\rho}$ complete with strictly sign-definite pivots ($0 \notin [D_{jj}]$), yielding $0$ negative pivots on $[A_{xy\text{-}\mathrm{anti}}] - \underline{\mu}_{\mathrm{sym},2}[M_{xy\text{-}\mathrm{anti}}]$ and $2$ negative pivots on $[A_{A_{1g}}] - \underline{\mu}_{\mathrm{sym},2}[M_{A_{1g}}]$.
+\item Let $\overline{r} \ge \|(A - \rho M)\tilde{u}\|_{M^{-1}}$ be an outward-rounded upper bound on the $M^{-1}$-residual norm, $\underline{g} = \operatorname{rd}_{\downarrow}(\underline{\mu}_{\mathrm{sym},2} - \overline{\rho}) > 0$, and suppose
+\[
+\overline{\sin\theta} := \operatorname{rd}_{\uparrow}\!\left(\frac{\overline{r}}{\underline{g}\,\underline{\|\tilde{u}\|_M}}\right) < \frac{1}{2}, \qquad
+\overline{\varepsilon}_M := \operatorname{rd}_{\uparrow}\!\left(\frac{\overline{\sin\theta}}{\operatorname{rd}_{\downarrow}(\sqrt{\operatorname{rd}_{\downarrow}(1 - \overline{\sin\theta}^2)})}\right).
+\]
+\end{enumerate}
+Then the first positive eigenvalue $\mu_1(\Omega_h)$ of the full-3D discrete Neumann Laplacian on $\Omega_h$ is simple, belongs to the totally symmetric $A_{1g}$ subspace with $\mu_1(\Omega_h) \le \overline{\rho} < \min(\underline{\mu}_{\mathrm{odd}}, \underline{\mu}_{\mathrm{sym},2})$, and its unit-$M$-norm eigenfunction $\phi_1$ (oriented with $\langle \tilde{u}, \phi_1\rangle_M > 0$) satisfies for every cell $i \in \{0, \dots, N_{\mathrm{dof}}-1\}$:
+\begin{equation}\label{eq:cellbound}
+\left|\frac{\tilde{u}_i}{\|\tilde{u}\|_M} - \phi_{1,i}\right| \le \frac{\overline{\varepsilon}_M}{\sqrt{\underline{M_i}}}.
+\end{equation}
+In particular, if $\underline{u}_0 := \underline{(\tilde{u}_0 / \|\tilde{u}\|_M)} - \overline{\varepsilon}_M / \sqrt{\underline{M_0}}$ exceeds $\overline{u}_{\partial} := \max_{i \in \partial\Omega_h^+} \big(\overline{(\tilde{u}_i / \|\tilde{u}\|_M)} + \overline{\varepsilon}_M / \sqrt{\underline{M_i}}\big) > 0$, then $\phi_1$ attains a strict interior hot spot over all boundary cells with $\phi_{1,0} / \max_{\partial\Omega_h} \phi_1 \ge \operatorname{rd}_{\downarrow}(\underline{u}_0 / \overline{u}_{\partial}) > 1$.
+\end{lemma}
+
+\begin{proof}
+Since $\langle \tilde{u}, \mathbf{1}\rangle_M = 0$ and $\tilde{u} \ne 0$, the Rayleigh--Ritz principle gives $\mu_{\mathrm{sym},1} \le \rho \le \overline{\rho}$. During banded interval $LDL^T$ elimination on any real symmetric matrix $H \in [H]$, where diagonal Schur updates use exact non-negative interval squaring $[a_{ij}]^2 \subseteq [0,\infty)$, if no pivot interval $[D_{jj}]$ contains $0$, then the exact real factorization $H = L D L^T$ exists without breakdown and its diagonal $D_{jj} \in [D_{jj}]$ has the exact negative-pivot count returned by the interval loop. By Sylvester's Law of Inertia, conditions~(1) and~(2) together with Lemma~\ref{lem:s3} imply $\mu_{\mathrm{odd}} > \underline{\mu}_{\mathrm{odd}} > \overline{\rho} \ge \mu_{\mathrm{sym},1}$ and $\mu_{\mathrm{sym},2} > \underline{\mu}_{\mathrm{sym},2} > \overline{\rho} \ge \mu_{\mathrm{sym},1}$, establishing global simplicity and $A_{1g}$ symmetry of $\mu_1(\Omega_h) = \mu_{\mathrm{sym},1}$.
+
+Expand the unit-$M$-norm vector $\hat{u} = \tilde{u} / \|\tilde{u}\|_M$ in an $M$-orthonormal eigenbasis $\{\phi_0, \phi_1, \phi_2, \dots\}$ of $(A, M)$ with $\phi_0 = \mathbf{1}/\|\mathbf{1}\|_M$. Because $\langle \hat{u}, \phi_0\rangle_M = 0$, we may write $\hat{u} = (\cos\theta)\phi_1 + (\sin\theta)\psi_\perp$ with $\theta \in [0, \pi/2]$ and $\psi_\perp \in \operatorname{span}\{\phi_k : k \ge 2\}$, $\|\psi_\perp\|_M = 1$. Since $\mu_k - \rho \ge \underline{\mu}_{\mathrm{sym},2} - \overline{\rho} \ge \underline{g} > 0$ for all $k \ge 2$,
+\[
+\frac{\|(A - \rho M)\tilde{u}\|_{M^{-1}}^2}{\|\tilde{u}\|_M^2} = \|(A - \rho M)\hat{u}\|_{M^{-1}}^2 = (\mu_1 - \rho)^2 \cos^2\theta + \sum_{k \ge 2} (\mu_k - \rho)^2 \langle \hat{u}, \phi_k\rangle_M^2 \ge \underline{g}^2 \sin^2\theta.
+\]
+Hence $\sin\theta \le \overline{\sin\theta} < \frac{1}{2}$, so $\theta \in [0, \pi/6)$ and $0 < \cos\theta \le \cos(\theta/2)$. Consequently,
+\[
+\|\hat{u} - \phi_1\|_M = \sqrt{(1 - \cos\theta)^2 + \sin^2\theta} = 2\sin(\theta/2) \le 2\sin(\theta/2)\frac{\cos(\theta/2)}{\cos\theta} = \tan\theta \le \overline{\varepsilon}_M.
+\]
+For every cell $i$, $M_i |\hat{u}_i - \phi_{1,i}|^2 \le \|\hat{u} - \phi_1\|_M^2 \le \overline{\varepsilon}_M^2$, proving~\eqref{eq:cellbound}. Because $\phi_1 \in V_{(+,+,+)}$, its values across all $8$ octants equal its positive-octant values, so $\max_{\partial\Omega_h} \phi_1 = \max_{i \in \partial\Omega_h^+} \phi_{1,i} \le \overline{u}_{\partial} < \underline{u}_0 \le \phi_{1,0}$.
+\end{proof}
+
+\subsection{Certified 3D Polyhedral Results and Mesh/Thickness Convergence}
+
+Applying Lemma~\ref{lem:dk} to the families of Definition~\ref{def:poly} yields our primary discrete theorem.
+
+\begin{theorem}[Sharp $K^* = 3$ Certified 3D Orthogonal Polyhedra]\label{thm:poly3d}
+On the $s = 1$ boundary-fitted conservative finite-volume mesh of Section~\ref{sec:disc}:
+\begin{enumerate}
+\item \textbf{(54-Face Four-Box Polyhedron $\mathcal{P}_4(2.08, 0.007)$, $12{,}168$ 3D cells):} The first positive Neumann eigenvalue is simple, totally symmetric, and rigorously certified to satisfy
+\[
+\mu_1 = \mu_{\mathrm{sym},1} \le 1.119399 < 1.179389 \le \mu_{\mathrm{odd}} \quad (\mu_{\mathrm{sym},2} \ge 1.305023),
+\]
+with strict interior origin hot spot
+\[
+\phi_{1,0} \ge 0.269576 > 0.261497 \ge \max_{\partial\Omega_h} \phi_1, \qquad \frac{\phi_{1,0}}{\max_{\partial\Omega_h} \phi_1} \ge 1.030895.
+\]
+\item \textbf{(102-Face Six-Box Swiss-Cross Polyhedron $\mathcal{P}_6(0.72, 1.92, 0.006)$, $13{,}616$ 3D cells):} The first positive Neumann eigenvalue is simple, totally symmetric, and rigorously certified to satisfy
+\[
+\mu_1 = \mu_{\mathrm{sym},1} \le 1.389952 < 1.444721 \le \mu_{\mathrm{odd}} \quad (\mu_{\mathrm{sym},2} \ge 1.573846),
+\]
+with strict interior origin hot spot
+\[
+\phi_{1,0} \ge 0.287125 > 0.261422 \ge \max_{\partial\Omega_h} \phi_1, \qquad \frac{\phi_{1,0}}{\max_{\partial\Omega_h} \phi_1} \ge 1.098320.
+\]
+\end{enumerate}
+Conversely, at identical $(R,w) = (2.08, 0.007)$, both $K = 1$ ($\mathcal{P}_2$, $8{,}136$ cells) and $K = 2$ ($\mathcal{P}_3$, $10{,}248$ cells) attain their global maxima on $\partial\Omega_h$, with $u_0 / \max_{\partial\Omega_h} u = 0.886065 < 1$ and $0.944603 < 1$, respectively.
+\end{theorem}
+
+\begin{table}[t]
+\centering
+\caption{Summary of 3D boundary-fitted orthogonal polyhedra ($s = 1$ mesh). For $K = 3$, all bounds $(\overline{\mu}_{\mathrm{sym},1}, \underline{\mu}_{\mathrm{odd}}, \underline{\mu}_{\mathrm{sym},2}, \underline{u}_0 / \overline{u}_{\partial})$ are outward-rounded IEEE-754 interval certificates via Lemma~\ref{lem:dk}; for the failing cases $K \in \{1,2\}$ where $u_0 < \max_{\partial} u$, forward shift-invert values are listed.}
+\label{tab:poly3d}
+\vspace{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+3D Starlike Polyhedron & $K$ & Faces $F$ & 3D Cells & $\mu_{\mathrm{sym},1}$ vs.\ $\mu_{\mathrm{odd}}$ ($\mu_{\mathrm{sym},2}$) & $u(0) / \max_{\partial\Omega_h} u$ & Verdict \\
+\midrule
+$\mathcal{P}_2(2.08, 0.007)$ (2-Box) & $1$ & $16$ & $8{,}136$ & $1.073188 < 1.212220$ ($2.869961$) & $0.886065 < 1$ & Fails (poles) \\
+$\mathcal{P}_3(2.08, 0.007)$ (3-Box) & $2$ & $30$ & $10{,}248$ & $1.096358 < 1.192518$ ($1.230096$) & $0.944603 < 1$ & Fails (equator) \\
+$\mathcal{P}_4(2.08, 0.007)$ (4-Box) & $\mathbf{3}$ & $\mathbf{54}$ & $12{,}168$ & $\mathbf{1.119399 < 1.179389}$ ($1.305023$) & $\mathbf{\ge 1.030895}$ & \textbf{Certified} \\
+$\mathcal{P}_6(0.72, 1.92, 0.006)$ (6-Box) & $\mathbf{3}$ & $\mathbf{102}$ & $13{,}616$ & $\mathbf{1.389952 < 1.444721}$ ($1.573846$) & $\mathbf{\ge 1.098320}$ & \textbf{Certified} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Left: $2\times$ per-axis mesh refinement ($s = 1 \to s = 2$, $8\times$ cell count) confirming that the interior hot-spots ratio strictly \emph{increases} under refinement for $K^* = 3$ while decreasing further below~$1$ for $K \in \{1,2\}$ (in both $K^* = 3$ cases, $\max_{x \in \Omega_h} u(x) / u(0) = 1.000000$). Right: Thin-plate scan $w \downarrow 0$ on $\mathcal{P}_4(2.08, w)$ and $\mathcal{P}_6(0.72, 1.92, w)$, showing monotonic widening of the odd--even spectral gap $\mu_{\mathrm{odd}} - \mu_{\mathrm{sym},1}$ and convergence to a strictly supercritical thin-plate limit.}
+\label{tab:refine}
+\vspace{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccc@{\hspace{16pt}}lccc@{}}
+\toprule
+\multicolumn{4}{@{}l}{\textbf{A. $2\times$ Mesh Refinement ($s=1 \to s=2$)}} & \multicolumn{4}{l@{}}{\textbf{B. Thin-Plate Limit Scan ($K^*=3$, $s=1$)}} \\
+\cmidrule(r{14pt}){1-4} \cmidrule{5-8}
+Domain ($K$) & $s=1$ Ratio & $s=2$ Cells & $s=2$ Ratio & Thickness $w$ & $\mathcal{P}_4$: $\mu_{\mathrm{odd}} - \mu_{\mathrm{sym},1}$ & $\mathcal{P}_4$ Ratio & $\mathcal{P}_6$ Ratio \\
+\midrule
+$\mathcal{P}_2$ ($K=1$) & $0.886065$ & $65{,}088$ & $0.882342$ & $w = 0.0200$ & $-0.090933$ (odd wins) & --- & --- \\
+$\mathcal{P}_3$ ($K=2$) & $0.944603$ & $81{,}984$ & $0.943779$ & $w = 0.0100$ & $+0.032267$ & $1.031330$ & $1.100378$ \\
+$\mathcal{P}_4$ ($K^*=3$) & $\mathbf{1.030927}$ & $97{,}344$ & $\mathbf{1.037182}$ & $w = 0.0040$ & $+0.116337$ & $1.030544$ & $1.097402$ \\
+$\mathcal{P}_6$ ($K^*=3$) & $\mathbf{1.098381}$ & $108{,}928$ & $\mathbf{1.105385}$ & $w = 0.0002$ & $+0.174919$ & $1.030085$ & $1.095588$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:poly3d} summarizes the certified bounds of Theorem~\ref{thm:poly3d} (with maximum cellwise eigenvector enclosure radii $\overline{\varepsilon}_\infty = 8.44 \times 10^{-6}$ on $\mathcal{P}_4$ and $1.59 \times 10^{-5}$ on $\mathcal{P}_6$), and Figure~\ref{fig:cutaway} illustrates the three-dimensional eigenfunctions across $K = 1, 2, 3$. Notice in Table~\ref{tab:poly3d} the direct signature of Proposition~\ref{prop:kirchhoff}(2): going from $K = 1$ to $K = 2$ causes $\mu_{\mathrm{sym},2}$ to collapse from $2.870$ to $1.230$, reflecting the intrusion of the $(+,+,+)$ quadrupole mode on $\Gamma_2$.
+
+Table~\ref{tab:refine} checks discretization stability in two complementary directions:
+\begin{itemize}
+\item \textbf{Mesh refinement ($s = 1 \to s = 2$):} Doubling resolution along every axis ($97{,}344$ cells on $\mathcal{P}_4$; $108{,}928$ cells on $\mathcal{P}_6$) strictly \emph{increases} the interior ratio from $1.030927 \to 1.037182$ on $\mathcal{P}_4$ and from $1.098381 \to 1.105385$ on $\mathcal{P}_6$, ruling out coarse-grid artifacts.
+\item \textbf{Thin-plate limit ($w \downarrow 0$):} At thick $w = 0.020$, the dipole sector still lies below the symmetric sector ($\mu_{\mathrm{odd}} < \mu_{\mathrm{sym},1}$). Crossing below $w \approx 0.012$ on $\mathcal{P}_4$ (and $w \approx 0.010$ on $\mathcal{P}_6$) inverts the spectrum, and as $w \downarrow 0$ down to $w = 2 \times 10^{-4}$, the spectral gap $\mu_{\mathrm{odd}} - \mu_{\mathrm{sym},1}$ widens monotonically to $+0.175$ while the hot-spots ratio stabilizes cleanly above~$1$ ($1.0301$ on $\mathcal{P}_4$, $1.0956$ on $\mathcal{P}_6$).
+\end{itemize}
+
+\subsection{Closing the Discrete-to-Continuum \texorpdfstring{$\R^3$}{R\textthreesuperior} Bridge and Lean 4 Certificates}\label{sec:bridge}
+
+Theorem~\ref{thm:poly3d} rigorously certifies the discrete conservative finite-volume operator $(A, M)$, leaving an explicit truncation-error bridge required to establish the result for the continuum Neumann Laplacian $-\Delta$ on $\mathcal{P}_4(R,w), \mathcal{P}_6(b,R,w) \subset \R^3$. Using our companion formal certificate library \texttt{carp-lean}~\cite{MansonLean2026}, Stern--Brocot continued-fraction snapping maps the parameters of $\mathcal{P}_6(0.72, 1.92, 0.006)$ to exact reduced rationals $(b, R, w) = (18/25, 48/25, 3/500) \in \Q^3$ (and $(R, w) = (52/25, 7/1000)$ for $\mathcal{P}_4$). Because every face of $\mathcal{P}_4$ and $\mathcal{P}_6$ is orthogonal on a rational grid, a tensor-product brick mesh matches $\partial\Omega$ with \emph{zero} domain-approximation error:
+\begin{itemize}
+\item \emph{Continuum eigenvalue enclosures in exact rationals:} On conforming trilinear $Q_1$ bricks, every element stiffness and mass integral is an exact rational number, so any rational trial vector $u_h \in H^1(\Omega)$ projected $\perp_{L^2} 1$ furnishes a rigorous continuum upper bound $\mu_{\mathrm{sym},1}^{\mathrm{cont}}(\Omega) \le \|\nabla u_h\|_{L^2}^2 / \|u_h\|_{L^2}^2$ by Rayleigh--Ritz. Conversely, Liu--Oishi~\cite{LiuOishi2013} and Carstensen--Gedicke~\cite{CarstensenGedicke2014} nonconforming Crouzeix--Raviart / Raviart--Thomas elements yield guaranteed continuum lower bounds $\mu_k^{\mathrm{cont}}(\Omega) \ge \mu_{k,h}^{\mathrm{CR}} / (1 + C_h^2 h^2 \mu_{k,h}^{\mathrm{CR}})$ with explicit rational interpolation constants $C_h$.
+\item \emph{Division-free positive-definiteness in Lean~4:} Rather than performing rational $LDL^T$ pivoting inside Lean's kernel (which doubles denominator bit-length at each step), C99 computes an approximate sparse Cholesky factor $\tilde{L}$ of $A - (\underline{\mu} + \delta)M$, snaps $\tilde{L}$ onto a fixed dyadic denominator $2^q$, and emits $\tilde{L}$ to \texttt{witness.lean}. Inside Lean~4's pure kernel (\texttt{by decide}, verified by \texttt{\#print axioms} to depend on zero axioms), checking strict row diagonal dominance $S_{ii} > \sum_{j \ne i} |S_{ij}|$ of the integer residual $S = (A - \underline{\mu} M) - \tilde{L}\tilde{L}^T$ proves $A - \underline{\mu} M = \tilde{L}\tilde{L}^T + S \succ 0$ via a sum-of-squares identity in $O(\operatorname{nnz})$ bounded-bit integer arithmetic.
+\item \emph{Continuum $L^2 \to L^\infty$ step:} Unlike~\eqref{eq:cellbound} where $M_i > 0$ is fixed, passing from a continuum $L^2$ Davis--Kahan bound $\|u - u_h\|_{L^2(\Omega)} \le \varepsilon_2$ to pointwise $u(0) > \max_{\partial\Omega} u$ on a non-convex union of boxes (whose re-entrant edges lack global $H^2$ convexity) can be closed via the Neumann heat semigroup identity $u = e^{t\mu_1} e^{t\Delta_N} u$: an explicit upper bound on $\|e^{t\Delta_N}\|_{L^2(\Omega) \to L^\infty(\Omega)}$ (via Sobolev extension or Moser iteration on the four overlapping boxes) converts certified $L^2$ proximity to a continuum $L^\infty(\overline{\Omega})$ bound.
+\end{itemize}
+
+\section{Continuous-\texorpdfstring{$d$}{d} Starlike--Convex Homotopy and High-\texorpdfstring{$d$}{d} Double-Sided Regime}\label{sec:homotopy}
+
+To connect the 3D starlike regime to higher dimensions $d \in [3, 60]$ and probe the spectral wall separating starlike counterexamples from convex balls, we also study the $d$-dimensional homogenized radial/dipole Sturm--Liouville model on $\Omega_d(R, m) \subset \R^d$. Here the inner unit ball $r \in [0,1]$ has full solid-angle fill $m(r) \equiv 1$, and the outer shell $r \in [1, R]$ has a monotone non-increasing angular volume fraction $1 \ge m(r) \ge \theta_{\min} > 0$ (so $\Omega_d$ is starlike whenever $m'(r) \le 0$, and reduces to the convex $d$-ball $B_d(R)$ when $m(r) \equiv 1$). Modeling the effective tangential conductivity on $\Sph^{d-1}$ by the $d$-dimensional isotropic Maxwell / Hashin--Shtrikman envelope
+\begin{equation}\label{eq:hs}
+A_{\mathrm{HS}}(m; d) = \frac{m(d - 2)}{(d - 1) - m},
+\end{equation}
+which matches both the Atar--Burdzy thin-disk limit $\frac{1}{2}m + O(m^2)$ as $m \to 0$ at $d = 3$ and the exact ball value $A_{\mathrm{HS}}(1; d) = 1$, separates the radial ($\ell = 0$) and dipole ($\ell = 1$) energies into 1D conservative tridiagonal operators $(A_0(m), M(m))$ and $(A_1(m), M(m))$ on $[0, R]$.
+
+\paragraph{1. Constant-Cross-Section Tapered Fins and Homotopy Wall $\tau^*(d)$.}
+If $m(r) = \theta_0$ is constant on $[1, R]$, the radial weight $m(r) r^{d-1}$ grows exponentially with $d$, creating a $(d-1)/r$ outward drift barrier unless $R$ is large. Choosing instead \emph{constant-cross-section} fins whose solid-angle fill tapers as
+\[
+m_\star(r) = \theta_1 r^{-(d-1)} \qquad (1 \le r \le R),
+\]
+is strictly decreasing ($m_\star'(r) < 0$, preserving starlikeness) while holding total shell cross-section $m_\star(r) r^{d-1} \equiv \theta_1$ constant. This cancels the centrifugal drift on $[1,R]$, allowing the critical outer radius to compress toward the unit sphere as $R_d = 1 + O(d^{-1/2}) \to 1^+$ (with unoptimized baseline ratio approaching the Gaussian limit $\sqrt{e} \approx 1.6487$ at large $d$). Along the linear starlike-to-convex homotopy $m(r;\tau) = (1-\tau)m_\star(r) + \tau$ ($\tau \in [0,1]$, $\theta_1 = 0.012$), binary search locates a sharp spectral crossing wall $\tau^*(d) \in (0,1)$ where $\mu_{\mathrm{rad},1}(\tau^*) = \mu_{\mathrm{dip},1}(\tau^*)$ (Table~\ref{tab:dimd}).
+
+\begin{table}[t]
+\centering
+\caption{Dimension-annealing homotopy wall $\tau^*(d)$ ($\theta_1 = 0.012$, $N = 96$ radial cells) across all nine benchmark dimensions $d \in [3, 40]$ and outward-rounded IEEE-754 interval Sturm--Liouville certificates after reverse-mode IFT discrete adjoint + PAVA monotone starlike optimization. Origin bounds $\underline{u}_0$ combine Cauchy--Schwarz with an outward-rounded $3$-term Sturm--Liouville recurrence normalized by $(j/(j+1))^{d-1} \in [0,1]$.}
+\label{tab:dimd}
+\vspace{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Dim $d$ & Outer $R_d$ & Convexity Wall $\tau^*(d)$ & Certified $\overline{\mu}_{\mathrm{rad},1} < \underline{\mu}_{\mathrm{dip},1}$ ($\underline{\mu}_{\mathrm{rad},2}$) & Certified $\underline{u}(0) / \overline{\max}_{r \ge 1} u$ & Enclosure $\overline{\varepsilon}_\infty$ \\
+\midrule
+$3$  & $2.05$ & $0.01819$ & $3.560441 < 3.772818$ ($17.5446$) & $\ge \mathbf{2.105812}$ & $1.54 \times 10^{-8}$ \\
+$4$  & $1.94$ & $0.03258$ & $3.762988 < 4.062797$ ($22.8435$) & $\ge 1.711491$ & $2.06 \times 10^{-9}$ \\
+$5$  & $1.84$ & $0.03739$ & $4.892514 < 5.257510$ ($28.7599$) & $\ge 1.748538$ & $3.11 \times 10^{-9}$ \\
+$6$  & $1.76$ & $0.03858$ & $5.988217 < 6.296074$ ($34.6058$) & $\ge 1.780723$ & $3.78 \times 10^{-9}$ \\
+$8$  & $1.65$ & $0.03756$ & $7.700757 < 8.264654$ ($49.5516$) & $\ge 1.701638$ & $8.68 \times 10^{-9}$ \\
+$12$ & $1.56$ & $0.03155$ & $8.789122 < 11.10358$ ($64.9911$) & $\ge 1.493762$ & $6.09 \times 10^{-8}$ \\
+$16$ & $1.48$ & $0.02503$ & $11.93814 < 14.94961$ ($87.4703$) & $\ge 1.493177$ & $2.59 \times 10^{-7}$ \\
+$25$ & $1.38$ & $0.01661$ & $20.51773 < 24.18569$ ($67.1790$) & $\ge 1.553703$ & $3.62 \times 10^{-5}$ \\
+$40$ & $1.28$ & $0.00902$ & $37.09171 < 38.78574$ ($263.692$) & $\ge 1.628978$ & $4.92 \times 10^{-2}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{2. Reverse-Mode IFT Discrete Adjoints, Isotonic PAVA, and Double-Sided High-$d$ Extrema.}
+Candidate symmetry chambers and continuous parameter boxes $[R_{\min}, R_{\max}] \times [\theta_{\min}, \theta_{\max}]$ are enumerated relationally via \texttt{carp-kanren} (\texttt{clp(FD)} point-group pruning $K \ge 3$, Plotkin least-general-generalization anti-unification across certified dimension witnesses, and Stern--Brocot rational interval snapping into \texttt{carp-lean}~\cite{MansonLean2026}). Differentiating a smooth LogSumExp interior-to-boundary objective $J(m)$ through $(A_0(m) - \mu_{\mathrm{rad},1} M(m)) u = 0$ via the singular-projected Implicit Function Theorem adjoint $(A_0 - \mu_{\mathrm{rad},1} M)\lambda_u = P_{u^\perp}(\nabla_u J)$ (verified to $< 2 \times 10^{-5}$ relative error against central finite differences) and projecting each step onto the monotone starlike cone $1 \ge m_1 \ge \dots \ge m_N \ge \theta_{\min}$ via the Pool-Adjacent-Violators Algorithm (PAVA) lifts the certified $d = 3, R = 2.05$ hot-spots ratio from $1.588737$ to $\ge 2.105812$ (Table~\ref{tab:dimd}).
+
+When $\theta_1 \ll 1/d$ (as in $d = 3$), the core mass $\int_0^1 r^{d-1}\,dr = 1/d$ dominates the fin mass $\theta_1(R - 1)$, forcing zero-mean balance $\int u\,dm = 0$ to drive the fin tips deeply negative ($|u(R)| > u(0)$, yielding a one-sided interior maximum while the global minimum remains on $\partial\Omega$). Once $d$ is large enough to open the regime $1/d \ll \theta_1 \ll 1$ (specifically $d \ge 48$ at $R = 1.50, \theta_1 = 0.24$), the fin mass $(R-1)\theta_1 = 0.12$ exceeds the core mass $1/d \le 0.0208$ while keeping $\mu_{\mathrm{rad},1} < \mu_{\mathrm{dip},1}$ ($30.2544 < 30.8708$ at $d = 48$; $32.4711 < 38.0643$ at $d = 60$), unlocking a \emph{double-sided} interior extremum $|u(0)| / \max_{r \ge 1}|u(r)| = 1.221087 > 1$ ($1.197535$ at $d = 60$) where $|u(0)|$ strictly dominates $|u|$ across the outer boundary for both signs of the eigenfunction.
+
+\paragraph{3. Low-$d$ Strictly Convex Log-Concave Barrier.}
+Finally, following de~Dios~Pont's dimension-reduction equivalence between $(d+2)$-dimensional rotationally symmetric convex bodies and $2$D log-concave weighted Neumann operators $-\nabla \cdot (e^{-V}\nabla u) = \mu e^{-V} u$~\cite{deDiosPont2024}, probing low-complexity strictly convex piecewise-linear potentials $V(x,y) = \max_{1 \le k \le M}(a_k x + b_k y + c_k)$ on $[-L_x, L_x] \times [-L_y, L_y]$ ($M = 5$ symmetric and $M = 7$ asymmetric planes, $32 \times 32$ conservative grid) yields exact boundary attainment $\max_{\Omega} |u_1| / \max_{\partial\Omega} |u_1| = 1.000000$ ($\mu_1 = 2.26018$ and $4.02542$), illustrating the Brascamp--Lieb log-concave barrier that forces strictly convex counterexamples into multi-scale perturbation towers at very large dimension.
+
+\subsection*{Reproducibility and Code Availability}
+The complete zero-GC Carp and C99 source code, outward-rounded IEEE-754 interval $LDL^T$ certifiers, relational \texttt{carp-kanren} symmetry seeders, WebGPU interactive raymarched cutaway studio, and zero-axiom Lean~4 witness emitters (\texttt{carp-lean}) are openly available at \url{https://github.com/sqrew/carp-hotspots} and \url{https://github.com/sqrew/carp-lean}.
+
+\subsection*{Acknowledgments}
+The author warmly thanks Krzysztof Burdzy for encouraging correspondence, together with Rami Atar and Jaume de~Dios~Pont whose foundational works~\cite{AtarBurdzy2026,deDiosPont2024} motivated this investigation.
+
+\begin{thebibliography}{99}
+
+\bibitem{AtarBurdzy2026}
+R.~Atar and K.~Burdzy, \emph{A starlike 3-dimensional counterexample to the hot spots conjecture}, preprint, 2026, \href{https://arxiv.org/abs/2610.19908}{arXiv:2610.19908}.
+
+\bibitem{BanuelosBurdzy1999}
+R.~Ba\~{n}uelos and K.~Burdzy, \emph{On the ``hot spots'' conjecture of J.~Rauch}, J.\ Funct.\ Anal.\ \textbf{164} (1999), no.~1, 1--33.
+
+\bibitem{vonBelow1985}
+J.~von~Below, \emph{A characteristic equation associated to an eigenvalue problem on $c^2$-networks}, Linear Algebra Appl.\ \textbf{71} (1985), 309--325.
+
+\bibitem{Burdzy2005}
+K.~Burdzy, \emph{The hot spots problem in planar domains with one hole}, Duke Math.\ J.\ \textbf{129} (2005), no.~3, 481--502.
+
+\bibitem{BurdzyWerner1999}
+K.~Burdzy and W.~Werner, \emph{A counterexample to the ``hot spots'' conjecture}, Ann.\ of Math.\ (2) \textbf{149} (1999), no.~1, 309--317.
+
+\bibitem{CarstensenGedicke2014}
+C.~Carstensen and J.~Gedicke, \emph{Guaranteed lower bounds for eigenvalues}, Math.\ Comp.\ \textbf{83} (2014), no.~290, 2605--2629.
+
+\bibitem{Cattaneo1997}
+C.~Cattaneo, \emph{The spectrum of the continuous Laplacian on a graph}, Monatsh.\ Math.\ \textbf{124} (1997), no.~3, 215--235.
+
+\bibitem{deDiosPont2024}
+J.~de~Dios~Pont, \emph{Convex sets can have interior hot spots}, preprint, 2024, \href{https://arxiv.org/abs/2412.06344}{arXiv:2412.06344}.
+
+\bibitem{JerisonNadirashvili2000}
+D.~Jerison and N.~Nadirashvili, \emph{The ``hot spots'' conjecture for domains with two axes of symmetry}, J.\ Amer.\ Math.\ Soc.\ \textbf{13} (2000), no.~4, 741--772.
+
+\bibitem{JudgeMondal2020}
+C.~Judge and S.~Mondal, \emph{Euclidean triangles have no hot spots}, Ann.\ of Math.\ (2) \textbf{191} (2020), no.~1, 167--211.
+
+\bibitem{Kleefeld2021}
+A.~Kleefeld, \emph{The hot spots conjecture can be false: Some numerical examples}, Adv.\ Comput.\ Math.\ \textbf{47} (2021), Art.~85.
+
+\bibitem{LiuOishi2013}
+X.~Liu and S.~Oishi, \emph{Verified eigenvalue evaluation for the Laplacian over polygonal domains of arbitrary shape}, SIAM J.\ Numer.\ Anal.\ \textbf{51} (2013), no.~3, 1634--1654.
+
+\bibitem{MansonLean2026}
+N.~Manson (\texttt{sqrew}), \emph{\texttt{carp-lean}: Zero-GC Carp $\to$ Lean~4 exact witness \& proof certificate library}, GitHub repository, 2026, \url{https://github.com/sqrew/carp-lean}.
+
+\bibitem{Rauch1974}
+J.~Rauch, \emph{Five problems: an introduction to the qualitative theory of partial differential equations}, in \emph{Partial Differential Equations and Related Topics} (Program, Tulane Univ., New Orleans, La., 1974), Lecture Notes in Math., Vol.~446, Springer, Berlin, 1975, pp.~355--369.
+
+\end{thebibliography}
+
+\end{document}
